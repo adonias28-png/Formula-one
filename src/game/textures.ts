@@ -105,7 +105,7 @@ function heightToNormalTexture(
 }
 
 function createAsphaltTextures(maxAniso: number) {
-  // 1024x1024 crisp fine-grain racing tarmac (zero muddy/wavy noise)
+  // 1024x1024 seamless ultra-fine micro-aggregate tarmac tile (tiled at ~3m x 3m on track -> ~3mm pebbles!)
   const size = 1024;
   const rand = mulberry32(4219);
   const heights = new Float32Array(size * size);
@@ -122,48 +122,58 @@ function createAsphaltTextures(maxAniso: number) {
   const rCtx = roughCanvas.getContext('2d')!;
   const rImg = rCtx.createImageData(size, size);
 
+  // Seamless micro-pebble noise grid (128x128 tileable) for tight crushed basalt aggregate
+  const gN = 128;
+  const pebbleGrid = new Float32Array(gN * gN);
+  for (let i = 0; i < pebbleGrid.length; i++) pebbleGrid[i] = rand();
+
+  const samplePebble = (x: number, y: number, scale: number): number => {
+    const gx = ((x / scale) % gN + gN) % gN;
+    const gy = ((y / scale) % gN + gN) % gN;
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const x1 = (x0 + 1) % gN;
+    const y1 = (y0 + 1) % gN;
+    const fx = gx - x0;
+    const fy = gy - y0;
+    const n00 = pebbleGrid[y0 * gN + x0];
+    const n10 = pebbleGrid[y0 * gN + x1];
+    const n01 = pebbleGrid[y1 * gN + x0];
+    const n11 = pebbleGrid[y1 * gN + x1];
+    return (n00 + (n10 - n00) * fx) * (1 - fy) + (n01 + (n11 - n01) * fx) * fy;
+  };
+
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const u = x / size; // across road width
       const idx = y * size + x;
       const p = idx * 4;
 
-      // Very fine, tight mineral aggregate stone speckle (no large sine-wave distortion)
+      // Dense, razor-sharp salt-and-pepper micro-aggregate (1px grit + 2.5px crushed stone + 6px subtle tonal variation)
       const g1 = rand();
       const g2 = rand();
-      const speckle = (g1 * 0.65 + g2 * 0.35) - 0.5; // [-0.5, +0.5]
-      const mineralFlash = g1 > 0.94 ? 10 : g1 < 0.08 ? -8 : 0;
+      const fineSaltPepper = (g1 * 0.62 + g2 * 0.38) - 0.5;
+      const stone2px = samplePebble(x, y, 2.5) - 0.5;
+      const stone6px = samplePebble(x + 37, y + 53, 8.0) - 0.5;
 
-      // Crisp longitudinal dark rubber racing lines (marcas de pneus) on dual wheel tracks
-      const trackL1 = Math.exp(-Math.pow((u - 0.31) / 0.048, 2));
-      const trackR1 = Math.exp(-Math.pow((u - 0.43) / 0.048, 2));
-      const trackL2 = Math.exp(-Math.pow((u - 0.57) / 0.048, 2));
-      const trackR2 = Math.exp(-Math.pow((u - 0.69) / 0.048, 2));
-      const grooveWash = Math.exp(-Math.pow((u - 0.5) / 0.24, 2)) * 0.26;
-      const rubber = Math.min(
-        1,
-        (trackL1 + trackR1 + trackL2 + trackR2) * 0.78 + grooveWash
-      );
+      // Crisp quartz/granite flecks & dark bitumen binder pockets
+      const mineralSpeck = g1 > 0.945 ? 14 : g1 > 0.88 ? 6 : g1 < 0.08 ? -9 : 0;
+      const grain = fineSaltPepper * 0.55 + stone2px * 0.32 + stone6px * 0.13;
 
-      // Subtle dark dusty tire marbles near outer edges
-      const edgeMarbles =
-        (Math.exp(-Math.pow((u - 0.09) / 0.035, 2)) +
-          Math.exp(-Math.pow((u - 0.91) / 0.035, 2))) *
-        (g1 > 0.62 ? 0.55 : 0.0);
+      heights[idx] = Math.max(0, Math.min(1, 0.5 + fineSaltPepper * 0.58 + stone2px * 0.42));
 
-      heights[idx] = 0.5 + speckle * 0.75;
-
-      // Base deep charcoal #1e2024 (30, 32, 36) + ultra-fine mineral aggregate - dark rubbered grooves
-      const baseLum = 30 + speckle * 14 + mineralFlash - rubber * 12 - edgeMarbles * 7;
-      aImg.data[p] = Math.max(11, Math.min(255, baseLum));
-      aImg.data[p + 1] = Math.max(12, Math.min(255, baseLum + 2));
-      aImg.data[p + 2] = Math.max(15, Math.min(255, baseLum + 6));
+      // Dry charcoal tarmac base #232529 (35, 37, 41) with ultra-fine high-frequency stone aggregate
+      const baseR = 35 + grain * 18 + mineralSpeck;
+      const baseG = 37 + grain * 18 + mineralSpeck;
+      const baseB = 41 + grain * 19 + mineralSpeck;
+      aImg.data[p] = Math.max(14, Math.min(255, Math.round(baseR)));
+      aImg.data[p + 1] = Math.max(15, Math.min(255, Math.round(baseG)));
+      aImg.data[p + 2] = Math.max(18, Math.min(255, Math.round(baseB)));
       aImg.data[p + 3] = 255;
 
-      // Dry matte asphalt roughness (~0.88–0.96, slightly smoother on dark rubbered tracks)
+      // High-frequency stone roughness variation (0.80 - 0.96 dry matte mineral finish)
       const roughVal = Math.max(
-        196,
-        Math.min(252, Math.round(234 - rubber * 24 + speckle * 18))
+        198,
+        Math.min(250, Math.round(228 - mineralSpeck * 1.4 + fineSaltPepper * 22 + stone2px * 14))
       );
       rImg.data[p] = roughVal;
       rImg.data[p + 1] = roughVal;
@@ -174,71 +184,6 @@ function createAsphaltTextures(maxAniso: number) {
 
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
-
-  // Subtle longitudinal tire skid / braking lock-up streaks along racing lanes
-  const skidRand = mulberry32(9917);
-  for (let i = 0; i < 24; i++) {
-    const laneCenter = i % 2 === 0 ? 0.37 : 0.63;
-    const sx = (laneCenter + (skidRand() - 0.5) * 0.14) * size;
-    const sy = skidRand() * size;
-    const len = 140 + skidRand() * 340;
-    const w = 4 + skidRand() * 6;
-    const grad = aCtx.createLinearGradient(sx, sy, sx, sy + len);
-    grad.addColorStop(0, 'rgba(8, 9, 11, 0)');
-    grad.addColorStop(0.25, 'rgba(8, 9, 11, 0.36)');
-    grad.addColorStop(0.75, 'rgba(8, 9, 11, 0.28)');
-    grad.addColorStop(1, 'rgba(8, 9, 11, 0)');
-    aCtx.fillStyle = grad;
-    aCtx.fillRect(sx - w * 0.5, sy, w, len);
-  }
-
-  // Subtle paved asphalt tar seams & micro-cracks (photorealistic motorsport tarmac wear)
-  const crackRand = mulberry32(7331);
-  aCtx.strokeStyle = 'rgba(10, 11, 14, 0.52)';
-  rCtx.strokeStyle = 'rgb(122, 122, 122)'; // Bitumen tar seams are slightly smoother than stone aggregate
-  aCtx.lineCap = 'round';
-  rCtx.lineCap = 'round';
-  for (let c = 0; c < 14; c++) {
-    const isLongitudinalSeam = c < 3;
-    let cx = isLongitudinalSeam
-      ? (0.24 + c * 0.26) * size
-      : (0.08 + crackRand() * 0.84) * size;
-    let cy = isLongitudinalSeam ? 0 : crackRand() * size;
-    const steps = isLongitudinalSeam ? 28 : 8 + Math.floor(crackRand() * 12);
-    const lw = isLongitudinalSeam ? 2.4 : 1.3 + crackRand() * 1.4;
-    aCtx.lineWidth = lw;
-    rCtx.lineWidth = lw + 1.0;
-
-    aCtx.beginPath();
-    rCtx.beginPath();
-    aCtx.moveTo(cx, cy);
-    rCtx.moveTo(cx, cy);
-    for (let s = 0; s < steps; s++) {
-      if (isLongitudinalSeam) {
-        cx += (crackRand() - 0.5) * 4.5;
-        cy += size / steps;
-      } else {
-        cx += (crackRand() - 0.5) * 26;
-        cy += (crackRand() - 0.45) * 24;
-      }
-      aCtx.lineTo(cx, cy);
-      rCtx.lineTo(cx, cy);
-      const hx = ((Math.round(cx) % size) + size) % size;
-      const hy = ((Math.round(cy) % size) + size) % size;
-      heights[hy * size + hx] = Math.max(0.05, heights[hy * size + hx] - 0.28);
-    }
-    aCtx.stroke();
-    rCtx.stroke();
-  }
-
-  // Crisp matte white FIA track-limit lines on both edges (slight weathered wear, never glows)
-  aCtx.fillStyle = '#d4dae2';
-  aCtx.fillRect(Math.round(size * 0.014), 0, Math.round(size * 0.02), size);
-  aCtx.fillRect(Math.round(size * 0.966), 0, Math.round(size * 0.02), size);
-
-  rCtx.fillStyle = 'rgb(242, 242, 242)';
-  rCtx.fillRect(Math.round(size * 0.014), 0, Math.round(size * 0.02), size);
-  rCtx.fillRect(Math.round(size * 0.966), 0, Math.round(size * 0.02), size);
 
   const asphaltMap = new THREE.CanvasTexture(albedoCanvas);
   asphaltMap.wrapS = THREE.RepeatWrapping;
@@ -252,18 +197,11 @@ function createAsphaltTextures(maxAniso: number) {
   asphaltRoughness.colorSpace = THREE.NoColorSpace;
   asphaltRoughness.anisotropy = maxAniso;
 
-  // Tight, crisp fine-grain normal map
-  const nSize = 512;
-  const nHeights = new Float32Array(nSize * nSize);
-  for (let y = 0; y < nSize; y++) {
-    for (let x = 0; x < nSize; x++) {
-      nHeights[y * nSize + x] = heights[(y * 2) * size + (x * 2)];
-    }
-  }
-  const asphaltNormal = heightToNormalTexture(nHeights, nSize, 1.28, 1, 1, maxAniso);
+  // Full 1024x1024 tight micro-aggregate normal map so close-up asphalt pebbles look razor sharp
+  const asphaltNormal = heightToNormalTexture(heights, size, 1.55, 1, 1, maxAniso);
 
   // Procedural seamless wet-track Puddle Distribution Mask (512x512 linear)
-  // Pure organic, irregular domain-warped pools (ZERO straight longitudinal stripes)
+  // Ultra-smooth organic multi-octave gradient (ZERO harsh leopard-print spots or stripes)
   const pSize = 512;
   const pCanvas = document.createElement('canvas');
   pCanvas.width = pSize;
@@ -271,8 +209,7 @@ function createAsphaltTextures(maxAniso: number) {
   const pCtx = pCanvas.getContext('2d')!;
   const pImg = pCtx.createImageData(pSize, pSize);
 
-  // Seamless tileable 2D value-noise helper for natural irregular puddles
-  const gridN = 16;
+  const gridN = 8;
   const pRand = mulberry32(5099);
   const grid = new Float32Array(gridN * gridN);
   for (let i = 0; i < grid.length; i++) grid[i] = pRand();
@@ -301,21 +238,21 @@ function createAsphaltTextures(maxAniso: number) {
     const ny = y / pSize;
     for (let x = 0; x < pSize; x++) {
       const nx = x / pSize;
-      // Domain warp prevents any grid alignment or stripe repetition
-      const warpX = (sampleTileNoise(nx + 0.31, ny + 0.17, 4) - 0.5) * 0.18;
-      const warpY = (sampleTileNoise(nx + 0.73, ny + 0.59, 4) - 0.5) * 0.18;
+      // Gentle broad domain warp for wide, continuous, natural drainage sheen
+      const warpX = (sampleTileNoise(nx + 0.31, ny + 0.17, 2) - 0.5) * 0.22;
+      const warpY = (sampleTileNoise(nx + 0.73, ny + 0.59, 2) - 0.5) * 0.22;
       const wx = nx + warpX;
       const wy = ny + warpY;
 
       const fbm =
-        sampleTileNoise(wx, wy, 4) * 0.52 +
-        sampleTileNoise(wx + 0.23, wy + 0.61, 8) * 0.31 +
-        sampleTileNoise(wx + 0.57, wy + 0.13, 16) * 0.17;
+        sampleTileNoise(wx, wy, 2) * 0.62 +
+        sampleTileNoise(wx + 0.23, wy + 0.61, 4) * 0.28 +
+        sampleTileNoise(wx + 0.57, wy + 0.13, 8) * 0.1;
 
-      // Smooth organic puddle boundaries (isolated pools covering ~32% of tarmac)
-      const t = Math.max(0, Math.min(1, (fbm - 0.52) / 0.19));
-      const puddle = t * t * (3 - 2 * t);
-      const val = Math.round(puddle * 255);
+      // Soft continuous gradient (never binary/spotted holes)
+      const t = Math.max(0, Math.min(1, (fbm - 0.26) / 0.52));
+      const smoothGrad = t * t * (3 - 2 * t);
+      const val = Math.round(smoothGrad * 255);
       const idx = (y * pSize + x) * 4;
       pImg.data[idx] = val;
       pImg.data[idx + 1] = val;
@@ -1262,48 +1199,58 @@ function createBarkAndFoliageTextures(maxAniso: number) {
 }
 
 function createMotorsportCircuitTextures(maxAniso: number) {
-  // 1. FIA Concrete Retaining Wall with Realistic Trackside Sponsor Typography (Images 1 & 2)
+  // 1. Vibrant, Ultra-Sharp FIA Trackside Sponsor Barrier Walls (1024x256 for crisp foreground depth)
   const wCanvas = document.createElement('canvas');
-  wCanvas.width = 512;
-  wCanvas.height = 128;
+  wCanvas.width = 1024;
+  wCanvas.height = 256;
   const wCtx = wCanvas.getContext('2d')!;
-  const randW = mulberry32(3199);
 
-  // Dark weathered charcoal-slate concrete barrier base
-  wCtx.fillStyle = '#31353c';
-  wCtx.fillRect(0, 0, 512, 128);
+  const panels = [
+    { bg: '#0c2340', accent: '#38bdf8', text: 'APEX GP', textCol: '#f8fafc' },
+    { bg: '#b91c1c', accent: '#facc15', text: 'P-ZERO', textCol: '#ffffff' },
+    { bg: '#064e3b', accent: '#34d399', text: 'VELOX', textCol: '#f8fafc' },
+    { bg: '#181c24', accent: '#ef4444', text: 'CHRONO F1', textCol: '#f8fafc' },
+  ];
 
-  // Concrete panel vertical joints & subtle tire scuffing near bottom
-  for (let i = 0; i < 400; i++) {
-    const shade = 36 + Math.floor(randW() * 28);
-    wCtx.fillStyle = `rgba(${shade}, ${shade + 2}, ${shade + 5}, 0.25)`;
-    wCtx.fillRect(randW() * 512, randW() * 128, 4 + randW() * 22, 2 + randW() * 5);
-  }
-  wCtx.fillStyle = '#202328';
-  wCtx.fillRect(0, 108, 512, 20); // bottom concrete curb base
-  wCtx.fillStyle = '#525864';
-  wCtx.fillRect(0, 0, 512, 8); // concrete top bevel cap
+  const pw = 256;
+  panels.forEach((panel, idx) => {
+    const ox = idx * pw;
+    wCtx.fillStyle = panel.bg;
+    wCtx.fillRect(ox, 0, pw, 256);
 
-  // Concrete block seam lines
-  wCtx.fillStyle = 'rgba(15, 18, 22, 0.55)';
-  wCtx.fillRect(254, 0, 3, 128);
-  wCtx.fillRect(509, 0, 3, 128);
+    // Top concrete bevel lip & dark rubber-scuffed bottom skirt
+    wCtx.fillStyle = '#4b5563';
+    wCtx.fillRect(ox, 0, pw, 14);
+    wCtx.fillStyle = '#181b20';
+    wCtx.fillRect(ox, 224, pw, 32);
 
-  // Bold white/red FIA circuit sponsor markings
-  wCtx.fillStyle = '#e2e8f0';
-  wCtx.font = 'bold 42px "Chakra Petch", sans-serif';
-  wCtx.textAlign = 'center';
-  wCtx.textBaseline = 'middle';
-  wCtx.fillText('APEX GP', 128, 62);
+    // Dynamic motorsport diagonal slash accent
+    wCtx.fillStyle = panel.accent;
+    wCtx.beginPath();
+    wCtx.moveTo(ox + 18, 224);
+    wCtx.lineTo(ox + 56, 224);
+    wCtx.lineTo(ox + 84, 14);
+    wCtx.lineTo(ox + 46, 14);
+    wCtx.closePath();
+    wCtx.globalAlpha = 0.2;
+    wCtx.fill();
+    wCtx.globalAlpha = 1.0;
 
-  wCtx.fillStyle = '#dc2626';
-  wCtx.fillRect(28, 88, 200, 5);
+    // Crisp horizontal racing stripe
+    wCtx.fillStyle = panel.accent;
+    wCtx.fillRect(ox + 16, 186, pw - 32, 10);
 
-  wCtx.fillStyle = '#f8fafc';
-  wCtx.font = 'bold 38px "Chakra Petch", sans-serif';
-  wCtx.fillText('F1 CIRCUIT', 384, 62);
-  wCtx.fillStyle = '#38bdf8';
-  wCtx.fillRect(288, 88, 192, 5);
+    // High-contrast sponsor typography
+    wCtx.fillStyle = panel.textCol;
+    wCtx.font = '900 44px "Chakra Petch", sans-serif';
+    wCtx.textAlign = 'center';
+    wCtx.textBaseline = 'middle';
+    wCtx.fillText(panel.text, ox + pw * 0.5, 114);
+
+    // Crisp vertical barrier panel seam
+    wCtx.fillStyle = 'rgba(8, 10, 14, 0.72)';
+    wCtx.fillRect(ox + pw - 3, 0, 3, 256);
+  });
 
   const wallMap = new THREE.CanvasTexture(wCanvas);
   wallMap.wrapS = THREE.RepeatWrapping;
@@ -1569,3 +1516,125 @@ export function createBrakingBoardTexture(
   tex.anisotropy = maxAniso;
   return tex;
 }
+
+/**
+ * Generates a glossy F1 driver helmet shell texture with swooping racing stripes,
+ * team accents, crown aero vents, and sponsor markings.
+ */
+export function createHelmetTexture(
+  livery: TeamLivery,
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const primary = '#' + livery.primary.toString(16).padStart(6, '0');
+  const secondary = '#' + livery.secondary.toString(16).padStart(6, '0');
+  const accent = '#' + livery.accent.toString(16).padStart(6, '0');
+
+  // Glossy crisp helmet base (white/primary split for high-contrast T-Cam visibility)
+  ctx.fillStyle = livery.id === 'player' ? '#f1f5f9' : primary;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Dark carbon lower chin rim band
+  ctx.fillStyle = '#12151c';
+  ctx.fillRect(0, 206, 512, 50);
+
+  // Sweeping aerodynamic side lightning / wing bands
+  ctx.fillStyle = livery.id === 'player' ? '#dc2626' : accent;
+  ctx.beginPath();
+  ctx.moveTo(0, 128);
+  ctx.bezierCurveTo(130, 82, 240, 162, 512, 118);
+  ctx.lineTo(512, 152);
+  ctx.bezierCurveTo(250, 194, 130, 116, 0, 160);
+  ctx.closePath();
+  ctx.fill();
+
+  // Secondary sharp pinstripe framing the aero swoosh
+  ctx.strokeStyle = livery.id === 'player' ? '#0f172a' : secondary;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(0, 122);
+  ctx.bezierCurveTo(130, 76, 240, 156, 512, 112);
+  ctx.stroke();
+
+  // Crown racing stripe & top aero intake vents (highly visible in T-Cam!)
+  ctx.fillStyle = livery.id === 'player' ? '#0f172a' : secondary;
+  ctx.fillRect(0, 0, 512, 46);
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 44, 512, 10);
+
+  // Subtle top air-intake vent slots
+  ctx.fillStyle = '#090b10';
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.roundRect(70 + i * 106, 16, 48, 12, 5);
+    ctx.fill();
+  }
+
+  // Crisp side/forehead sponsor mark
+  ctx.fillStyle = livery.id === 'player' ? '#0f172a' : '#f8fafc';
+  ctx.font = '900 22px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const helmetBrand = (livery.sponsor || livery.team || 'APEX').toUpperCase();
+  ctx.fillText(helmetBrand, 128, 86);
+  ctx.fillText(helmetBrand, 384, 86);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+/**
+ * Generates an exposed 2x2 carbon-fiber Halo texture with crisp top-curve sponsor decals.
+ */
+export function createHaloDecalTexture(
+  livery: TeamLivery,
+  maxAniso = 4
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark exposed carbon-fiber weave background
+  ctx.fillStyle = '#14171d';
+  ctx.fillRect(0, 0, 512, 128);
+  for (let y = 0; y < 128; y += 6) {
+    for (let x = 0; x < 512; x += 6) {
+      const even = ((x + y) / 6) % 2 === 0;
+      ctx.fillStyle = even ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.22)';
+      ctx.fillRect(x, y, 5, 5);
+    }
+  }
+
+  // Thin crisp livery accent pinstripe along Halo upper shoulder
+  const accentHex = '#' + livery.accent.toString(16).padStart(6, '0');
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 56, 512, 4);
+  ctx.fillRect(0, 68, 512, 4);
+
+  // Crisp white sponsor logos along both Halo arms (readable in T-Cam & Showroom)
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 22px "Chakra Petch", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = (livery.sponsor || livery.shortCode || 'APEX').toUpperCase();
+  ctx.fillText(label, 128, 36);
+  ctx.fillText('VELOX', 256, 36);
+  ctx.fillText(label, 384, 36);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+

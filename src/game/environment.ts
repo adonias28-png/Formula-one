@@ -144,44 +144,256 @@ function createTreeTrunkGeometry(): THREE.BufferGeometry {
   return trunk;
 }
 
-/** Compact seated low-poly spectator silhouette */
+/** Sculpted rounded seated spectator silhouette (rounded shoulders/torso + neck + head, zero blocky cubes) */
 function createSeatedSpectatorGeometry(): THREE.BufferGeometry {
-  const torso = new THREE.BoxGeometry(0.46, 0.56, 0.34);
-  torso.translate(0, 0.28, 0);
-  const head = new THREE.SphereGeometry(0.15, 7, 6);
-  head.translate(0, 0.68, 0.02);
-  const merged = mergeSimpleGeometries([torso, head]);
+  const torso = new THREE.CapsuleGeometry(0.21, 0.28, 5, 10);
+  torso.scale(1.12, 1.0, 0.72);
+  torso.translate(0, 0.31, 0);
+
+  const neck = new THREE.CylinderGeometry(0.062, 0.078, 0.1, 8);
+  neck.translate(0, 0.56, 0.01);
+
+  const head = new THREE.SphereGeometry(0.135, 10, 8);
+  head.scale(0.95, 1.04, 1.0);
+  head.translate(0, 0.70, 0.02);
+
+  const capBrim = new THREE.CylinderGeometry(0.142, 0.142, 0.024, 10, 1, false, -Math.PI * 0.4, Math.PI * 0.8);
+  capBrim.translate(0, 0.75, 0.06);
+
+  const merged = mergeSimpleGeometries([torso, neck, head, capBrim]);
   torso.dispose();
+  neck.dispose();
   head.dispose();
+  capBrim.dispose();
   return merged;
 }
 
 /**
- * Sleek F1 circuit stadium floodlight pole geometry (base at origin, overhanging toward +X):
- * tapered dark-steel mast + angled forward boom arm + compact mounting crossbar.
+ * Sleek F1 circuit stadium floodlight tower geometry (base at origin, overhanging toward +X):
+ * concrete plinth + tapered steel truss mast + angled boom arm + gusset strut + rectangular floodlight cradle.
  */
 function createStadiumPoleGeometry(): THREE.BufferGeometry {
-  const baseFlange = new THREE.CylinderGeometry(0.24, 0.3, 0.42, 8);
-  baseFlange.translate(0, 0.21, 0);
+  const basePlinth = new THREE.CylinderGeometry(0.28, 0.36, 0.55, 8);
+  basePlinth.translate(0, 0.275, 0);
 
-  const lowerMast = new THREE.CylinderGeometry(0.115, 0.2, 8.6, 8);
-  lowerMast.translate(0, 4.5, 0);
+  const lowerMast = new THREE.CylinderGeometry(0.125, 0.22, 8.7, 10);
+  lowerMast.translate(0, 4.65, 0);
 
-  // Angled overhanging boom neck leaning ~2.05m toward +X (inward over track edge)
-  const upperBoom = new THREE.CylinderGeometry(0.085, 0.115, 3.15, 8);
-  upperBoom.rotateZ(-0.72);
-  upperBoom.translate(1.02, 9.72, 0);
+  // Mid-mast truss collar rings for realistic circuit stadium lighting towers
+  const collarA = new THREE.CylinderGeometry(0.21, 0.22, 0.16, 10);
+  collarA.translate(0, 4.8, 0);
+  const collarB = new THREE.CylinderGeometry(0.16, 0.17, 0.16, 10);
+  collarB.translate(0, 8.65, 0);
 
-  // Slim LED fixture mounting yoke at tip (2.06, 10.85, 0)
-  const mountBar = new THREE.BoxGeometry(0.26, 0.16, 1.78);
-  mountBar.translate(2.06, 10.84, 0);
+  // Angled overhanging boom neck leaning ~2.15m toward +X (inward over track edge)
+  const upperBoom = new THREE.CylinderGeometry(0.088, 0.125, 3.2, 8);
+  upperBoom.rotateZ(-0.74);
+  upperBoom.translate(1.06, 9.75, 0);
 
-  const merged = mergeSimpleGeometries([baseFlange, lowerMast, upperBoom, mountBar]);
-  baseFlange.dispose();
+  // Diagonal structural truss brace under boom
+  const gusset = new THREE.CylinderGeometry(0.042, 0.048, 2.15, 6);
+  gusset.rotateZ(-0.96);
+  gusset.translate(0.84, 8.78, 0);
+
+  // Rectangular rear floodlight bank housing + protective glare hood at tip (tilted -0.52 rad to aim +X downward onto track)
+  const backHousing = new THREE.BoxGeometry(0.32, 0.78, 2.18);
+  backHousing.rotateZ(-0.52);
+  backHousing.translate(2.12, 10.74, 0);
+
+  const hoodVisor = new THREE.BoxGeometry(0.46, 0.06, 2.22);
+  hoodVisor.rotateZ(-0.34);
+  hoodVisor.translate(2.38, 11.02, 0);
+
+  const merged = mergeSimpleGeometries([
+    basePlinth,
+    lowerMast,
+    collarA,
+    collarB,
+    upperBoom,
+    gusset,
+    backHousing,
+    hoodVisor,
+  ]);
+  basePlinth.dispose();
   lowerMast.dispose();
+  collarA.dispose();
+  collarB.dispose();
   upperBoom.dispose();
-  mountBar.dispose();
+  gusset.dispose();
+  backHousing.dispose();
+  hoodVisor.dispose();
   return merged;
+}
+
+/** Procedural multi-LED stadium floodlight bank emitter face texture (crisp 8x3 LED matrix, NO white ball!) */
+function createLedBankTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+
+  // Dark metallic luminaire bezel
+  ctx.fillStyle = '#12161d';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 248, 120);
+
+  const cols = 8;
+  const rows = 3;
+  const cellW = 232 / cols;
+  const cellH = 104 / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let col = 0; col < cols; col++) {
+      const cx = 12 + col * cellW + cellW * 0.5;
+      const cy = 12 + r * cellH + cellH * 0.5;
+
+      // Dark anodized reflector cup
+      ctx.fillStyle = '#1e2430';
+      ctx.fillRect(cx - cellW * 0.4, cy - cellH * 0.4, cellW * 0.8, cellH * 0.8);
+
+      // Crisp warm-white LED emitter lens
+      const grad = ctx.createRadialGradient(cx, cy, 1.5, cx, cy, cellW * 0.34);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.5, '#fff6df');
+      grad.addColorStop(1, '#b8a98a');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.min(cellW, cellH) * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Procedural national & motorsport flag texture matching each circuit's country + team flags */
+function createCircuitFlagTexture(
+  variant: 'country' | 'teamA' | 'teamB' | 'checkered',
+  circuitId: string
+): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 160;
+  const ctx = c.getContext('2d')!;
+
+  if (variant === 'country') {
+    if (circuitId === 'interlagos') {
+      // Brazil
+      ctx.fillStyle = '#009c3b';
+      ctx.fillRect(0, 0, 256, 160);
+      ctx.fillStyle = '#ffdf00';
+      ctx.beginPath();
+      ctx.moveTo(128, 16);
+      ctx.lineTo(234, 80);
+      ctx.lineTo(128, 144);
+      ctx.lineTo(22, 80);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#002776';
+      ctx.beginPath();
+      ctx.arc(128, 80, 38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(122, 108, 48, -Math.PI * 0.72, -Math.PI * 0.25);
+      ctx.stroke();
+    } else if (circuitId === 'monza') {
+      // Italy
+      ctx.fillStyle = '#009246';
+      ctx.fillRect(0, 0, 86, 160);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(86, 0, 84, 160);
+      ctx.fillStyle = '#ce2b37';
+      ctx.fillRect(170, 0, 86, 160);
+    } else if (circuitId === 'spa') {
+      // Belgium
+      ctx.fillStyle = '#111318';
+      ctx.fillRect(0, 0, 86, 160);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(86, 0, 84, 160);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(170, 0, 86, 160);
+    } else if (circuitId === 'monaco') {
+      // Monaco
+      ctx.fillStyle = '#ce1126';
+      ctx.fillRect(0, 0, 256, 80);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 80, 256, 80);
+    } else {
+      // UK Union Jack (Silverstone)
+      ctx.fillStyle = '#012169';
+      ctx.fillRect(0, 0, 256, 160);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 28;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(256, 160);
+      ctx.moveTo(256, 0);
+      ctx.lineTo(0, 160);
+      ctx.stroke();
+      ctx.strokeStyle = '#c8102e';
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(256, 160);
+      ctx.moveTo(256, 0);
+      ctx.lineTo(0, 160);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(102, 0, 52, 160);
+      ctx.fillRect(0, 54, 256, 52);
+      ctx.fillStyle = '#c8102e';
+      ctx.fillRect(112, 0, 32, 160);
+      ctx.fillRect(0, 64, 256, 32);
+    }
+  } else if (variant === 'teamA') {
+    // Scuderia Crimson & Gold motorsport fan flag
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(0, 0, 256, 160);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 118, 256, 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 18, 256, 10);
+    ctx.font = '900 46px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('F1 GP', 128, 76);
+  } else if (variant === 'teamB') {
+    // Racing Emerald / Lime / White fan flag
+    ctx.fillStyle = '#065f46';
+    ctx.fillRect(0, 0, 256, 160);
+    ctx.fillStyle = '#a3e635';
+    ctx.beginPath();
+    ctx.moveTo(0, 160);
+    ctx.lineTo(256, 54);
+    ctx.lineTo(256, 98);
+    ctx.lineTo(0, 160);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 42px "Chakra Petch", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('APEX', 112, 66);
+  } else {
+    // Motorsport Checkered Flag
+    const sq = 32;
+    for (let y = 0; y < 160; y += sq) {
+      for (let x = 0; x < 256; x += sq) {
+        ctx.fillStyle = ((x / sq + y / sq) % 2 === 0) ? '#f8fafc' : '#111318';
+        ctx.fillRect(x, y, sq, sq);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /** Procedural Monaco Riviera apartment facade texture (matte cream stucco + recessed balcony windows) */
@@ -339,13 +551,20 @@ export function createTrackEnvironment(
     roughness: 0.38,
     envMapIntensity: 0.35,
   });
-  const lampGeo = new THREE.BoxGeometry(0.56, 0.22, 1.74);
+
+  // Rectangular Multi-LED Stadium Floodlight Emitter Bank Face (crisp 8x3 LED grid, NO white balls!)
+  const ledBankTex = createLedBankTexture();
+  ledBankTex.anisotropy = textures.maxAniso;
+  const lampGeo = new THREE.PlaneGeometry(2.06, 0.68);
+  lampGeo.rotateY(Math.PI / 2); // Front emitter face points toward +X (inward over track)
   const lampMat = new THREE.MeshStandardMaterial({
-    color: 0xfff6e5,
-    emissive: new THREE.Color(0xfff6e5),
-    emissiveIntensity: 1.75,
-    roughness: 0.22,
-    metalness: 0.1,
+    color: 0xffffff,
+    map: ledBankTex,
+    emissive: new THREE.Color(0xfff5e0),
+    emissiveMap: ledBankTex,
+    emissiveIntensity: 1.85,
+    roughness: 0.2,
+    metalness: 0.12,
     toneMapped: false,
   });
 
@@ -424,13 +643,38 @@ export function createTrackEnvironment(
     metalness: 0.04,
     envMapIntensity: 0.14,
   });
+
+  // GPU-animated cheering spectators (lightweight subtle bobbing via vertex shader, zero CPU cost!)
+  const crowdTimeUniform = { value: 0 };
   const spectatorGeo = createSeatedSpectatorGeometry();
   const spectatorMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.86,
+    roughness: 0.84,
     metalness: 0.0,
-    envMapIntensity: 0.12,
+    envMapIntensity: 0.14,
   });
+  spectatorMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = crowdTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec2 instSeed = instanceMatrix[3].xz;
+          float phase = fract(sin(dot(instSeed, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831;
+          float cheerFreq = 2.6 + fract(phase * 1.37) * 2.1;
+          float bob = max(0.0, sin(uTime * cheerFreq + phase)) * 0.11 * smoothstep(0.08, 0.55, position.y);
+          transformed.y += bob;
+          transformed.x += sin(uTime * (cheerFreq * 0.5) + phase) * 0.025 * smoothstep(0.12, 0.7, position.y);
+        #endif`
+      );
+  };
+
   const strutGeo = new THREE.CylinderGeometry(0.18, 0.24, 11.4, 8);
 
   disposables.push(
@@ -438,6 +682,7 @@ export function createTrackEnvironment(
     barrierMat,
     poleGeo,
     poleMat,
+    ledBankTex,
     lampGeo,
     lampMat,
     coneGeo,
@@ -694,9 +939,10 @@ export function createTrackEnvironment(
     }
   }
 
-  // 2. Lightweight Lit Stadium Floodlight Poles evenly spaced every ~45m on BOTH sides (InstancedMesh)
+  // 2. Realistic Multi-LED Stadium Floodlight Towers + Directional Volumetric Cones (ZERO White Balls!)
   const floodlightPoleMatrices: THREE.Matrix4[] = [];
   const floodlightLampMatrices: THREE.Matrix4[] = [];
+  const floodlightConeMatrices: THREE.Matrix4[] = [];
   const floodlightPositions: THREE.Vector3[] = [];
   const metersPerSample = track.totalLength / n;
   const poleStep = Math.max(4, Math.round(45 / Math.max(0.5, metersPerSample)));
@@ -722,24 +968,33 @@ export function createTrackEnvironment(
       dummy.updateMatrix();
       floodlightPoleMatrices.push(dummy.matrix.clone());
 
-      // Warm-white emissive LED floodlight head mounted at boom tip, angled down toward asphalt
-      const lampX = px + inwardX * 2.18;
-      const lampY = s.point.y + 10.68;
-      const lampZ = pz + inwardZ * 2.18;
+      // Rectangular multi-LED emitter face mounted flush on angled floodlight head facing down onto tarmac
+      const lampX = px + inwardX * 2.28;
+      const lampY = s.point.y + 10.65;
+      const lampZ = pz + inwardZ * 2.28;
       dummy.position.set(lampX, lampY, lampZ);
-      dummy.rotation.set(0, rotY, 0.36);
+      dummy.rotation.set(0, rotY, -0.52);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       floodlightLampMatrices.push(dummy.matrix.clone());
+
+      // Subtle directional downward volumetric light cone starting cleanly beneath the LED bank
+      dummy.position.set(lampX + inwardX * 2.55, lampY - 5.1, lampZ + inwardZ * 2.55);
+      dummy.rotation.set(0, rotY, 0.44);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      floodlightConeMatrices.push(dummy.matrix.clone());
 
       floodlightPositions.push(new THREE.Vector3(lampX, lampY - 0.12, lampZ));
     }
   }
   dummy.rotation.order = 'XYZ';
 
-  // Render all stadium poles, emissive LED heads, and radial glow halos in just 3 static draw calls
-  let haloMat: THREE.PointsMaterial | null = null;
-  let haloPoints: THREE.Points | null = null;
+  // Render all stadium towers, multi-LED banks, and subtle downward volumetric cones in 3 draw calls
+  const volConeUniforms = {
+    uStrength: { value: 0.0 },
+  };
+  let volConeInst: THREE.InstancedMesh | null = null;
   if (floodlightPoleMatrices.length > 0) {
     const stadiumPoleInst = new THREE.InstancedMesh(
       poleGeo,
@@ -764,32 +1019,108 @@ export function createTrackEnvironment(
     stadiumLampInst.frustumCulled = false;
     staticGroup.add(stadiumLampInst);
 
-    // Single batched additive glow halo around every lit LED floodlight head (opacity 0.35)
-    const haloPosArr = new Float32Array(floodlightPositions.length * 3);
-    for (let idx = 0; idx < floodlightPositions.length; idx++) {
-      const lp = floodlightPositions[idx];
-      haloPosArr[idx * 3] = lp.x;
-      haloPosArr[idx * 3 + 1] = lp.y;
-      haloPosArr[idx * 3 + 2] = lp.z;
-    }
-    const haloGeo = new THREE.BufferGeometry();
-    haloGeo.setAttribute('position', new THREE.BufferAttribute(haloPosArr, 3));
-    haloMat = new THREE.PointsMaterial({
-      map: textures.particleSoftMap,
-      color: 0xfff6e5,
-      size: 6.8,
-      sizeAttenuation: true,
+    // Subtle open-ended directional volumetric light beam cone (no giant white ball!)
+    const volConeGeo = new THREE.CylinderGeometry(0.65, 4.6, 11.4, 14, 1, true);
+    const volConeMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.35,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
-      fog: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: volConeUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = vec4(position, 1.0);
+          #ifdef USE_INSTANCING
+            mvPos = instanceMatrix * mvPos;
+          #endif
+          mvPos = modelViewMatrix * mvPos;
+          vViewPos = -mvPos.xyz;
+          vec3 n = normal;
+          #ifdef USE_INSTANCING
+            n = mat3(instanceMatrix) * n;
+          #endif
+          vNormalV = normalize(normalMatrix * n);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uStrength;
+        varying vec2 vUv;
+        varying vec3 vNormalV;
+        varying vec3 vViewPos;
+        void main() {
+          // Smooth downward attenuation from top LED fixture (vUv.y = 1) to ground (vUv.y = 0)
+          float topSoft = smoothstep(1.0, 0.86, vUv.y);
+          float bottomFade = smoothstep(0.0, 0.68, vUv.y);
+          float fresnel = pow(abs(dot(normalize(vNormalV), normalize(vViewPos))), 1.55);
+          float alpha = topSoft * bottomFade * fresnel * 0.13 * uStrength;
+          vec3 beamCol = vec3(1.0, 0.95, 0.84);
+          gl_FragColor = vec4(beamCol, alpha);
+        }
+      `,
     });
-    haloPoints = new THREE.Points(haloGeo, haloMat);
-    haloPoints.frustumCulled = false;
-    haloPoints.renderOrder = 3;
-    staticGroup.add(haloPoints);
-    disposables.push(haloGeo, haloMat);
+    volConeInst = new THREE.InstancedMesh(
+      volConeGeo,
+      volConeMat,
+      floodlightConeMatrices.length
+    );
+    floodlightConeMatrices.forEach((m, idx) => volConeInst!.setMatrixAt(idx, m));
+    volConeInst.instanceMatrix.needsUpdate = true;
+    volConeInst.frustumCulled = false;
+    volConeInst.renderOrder = 3;
+    staticGroup.add(volConeInst);
+    disposables.push(volConeGeo, volConeMat);
+  }
+
+  // 2b. Overhead Steel-Truss Track Bridge Gantries at key sectors (high-depth architectural framing!)
+  const bridgeTs = [0.24, 0.52, 0.77];
+  const bridgeSpan = wallOffset * 2 + 2.8;
+  const bridgeClearance = 7.4;
+  const bridgeTowerGeo = new THREE.BoxGeometry(0.95, bridgeClearance + 1.6, 1.35);
+  const bridgeDeckGeo = new THREE.BoxGeometry(bridgeSpan + 1.2, 1.65, 1.55);
+  const bridgeBannerGeo = new THREE.PlaneGeometry(bridgeSpan - 0.6, 1.48);
+  const bridgeChordGeo = new THREE.BoxGeometry(bridgeSpan + 1.4, 0.18, 1.72);
+  disposables.push(bridgeTowerGeo, bridgeDeckGeo, bridgeBannerGeo, bridgeChordGeo);
+
+  for (const bt of bridgeTs) {
+    const sIdx = Math.floor(bt * n) % n;
+    const s = samples[sIdx];
+    if (s.isPitOpenZone) continue;
+
+    const bridgeGroup = new THREE.Group();
+    bridgeGroup.position.set(s.point.x, s.point.y, s.point.z);
+    bridgeGroup.rotation.y = Math.atan2(s.tangent.x, s.tangent.z);
+
+    for (const side of [-1, 1]) {
+      const tower = new THREE.Mesh(bridgeTowerGeo, steelTrussMat);
+      tower.position.set(side * (bridgeSpan * 0.5), (bridgeClearance + 1.6) * 0.5 - 0.2, 0);
+      tower.castShadow = castShadows;
+      bridgeGroup.add(tower);
+    }
+
+    const deck = new THREE.Mesh(bridgeDeckGeo, steelTrussMat);
+    deck.position.set(0, bridgeClearance + 0.85, 0);
+    deck.castShadow = castShadows;
+    bridgeGroup.add(deck);
+
+    const topChord = new THREE.Mesh(bridgeChordGeo, railingMat);
+    topChord.position.set(0, bridgeClearance + 1.74, 0);
+    const botChord = new THREE.Mesh(bridgeChordGeo, railingMat);
+    botChord.position.set(0, bridgeClearance - 0.02, 0);
+    bridgeGroup.add(topChord, botChord);
+
+    const frontBanner = new THREE.Mesh(bridgeBannerGeo, bannerMat);
+    frontBanner.position.set(0, bridgeClearance + 0.85, 0.8);
+    const backBanner = new THREE.Mesh(bridgeBannerGeo, bannerMat);
+    backBanner.position.set(0, bridgeClearance + 0.85, -0.8);
+    backBanner.rotation.y = Math.PI;
+    bridgeGroup.add(frontBanner, backBanner);
+
+    staticGroup.add(bridgeGroup);
   }
 
   // 3. Apex Cones per chunk
@@ -919,6 +1250,7 @@ export function createTrackEnvironment(
   ];
 
   const yAxis = new THREE.Vector3(0, 1, 0);
+  const flagPlacements: { pos: THREE.Vector3; rotY: number; variant: number }[] = [];
 
   for (const def of standDefs) {
     const sampleIdx = Math.floor((((def.t % 1) + 1) % 1) * n) % n;
@@ -1121,6 +1453,38 @@ export function createTrackEnvironment(
       }
     }
 
+    // Collect flag pole anchors along every grandstand roof & front balustrade
+    const flagCountOnStand = Math.max(4, Math.floor(def.length / 11));
+    for (let fi = 0; fi <= flagCountOnStand; fi++) {
+      const fz = -def.length * 0.44 + (fi / flagCountOnStand) * (def.length * 0.88);
+      const localFlagPos = new THREE.Vector3(0.85, baseHeight + 1.0, fz);
+      localFlagPos.applyAxisAngle(yAxis, faceTrackRot);
+      localFlagPos.add(standGroup.position);
+      flagPlacements.push({
+        pos: localFlagPos,
+        rotY: faceTrackRot + Math.PI * 0.5,
+        variant: fi % 3 === 0 ? 0 : fi % 3 === 1 ? 1 : fi % 2 === 0 ? 2 : 3,
+      });
+
+      // Roofline national & team flags crowning every grandstand
+      const localRoofFlag = new THREE.Vector3(-totalDepth * 0.82, roofY + 0.35, fz);
+      localRoofFlag.applyAxisAngle(yAxis, faceTrackRot);
+      localRoofFlag.add(standGroup.position);
+      flagPlacements.push({
+        pos: localRoofFlag,
+        rotY: faceTrackRot + Math.PI * 0.5,
+        variant: fi % 2 === 0 ? 0 : 3,
+      });
+    }
+
+    // Hanging grandstand back-wall sponsor banner for rich architectural depth
+    const backBannerGeo = new THREE.PlaneGeometry(def.length * 0.86, 1.85);
+    const backBanner = new THREE.Mesh(backBannerGeo, bannerMat);
+    backBanner.position.set(-totalDepth + 0.82, topHeight + 1.15, 0);
+    backBanner.rotation.y = Math.PI / 2;
+    standGroup.add(backBanner);
+    disposables.push(backBannerGeo);
+
     buckets[cIdx].extraMeshes.push(standGroup);
   }
 
@@ -1313,42 +1677,179 @@ export function createTrackEnvironment(
     });
   }
 
-  // Distant City Skyline on the outer horizon (clean instanced architectural towers)
+  // =========================================================================
+  // 6. ANIMATED WAVING COUNTRY & TEAM FLAGS (Grandstands + Trackside Catch Fences on ALL 5 Circuits)
+  // =========================================================================
+  const fenceFlagStep = Math.max(8, Math.round(n / 18));
+  for (let i = 0; i < n; i += fenceFlagStep) {
+    const s = samples[i];
+    const side = i % 2 === 0 ? nonPitSide : -nonPitSide;
+    if (s.isPitOpenZone && side === pitSide) continue;
+    const fx = s.point.x + s.right.x * side * (wallOffset + 0.55);
+    const fz = s.point.z + s.right.z * side * (wallOffset + 0.55);
+    if (!isClearOfTrack(fx, fz, halfTrack + (isStreet ? 1.1 : 3.0))) continue;
+    const trackYaw = Math.atan2(s.tangent.x, s.tangent.z);
+    flagPlacements.push({
+      pos: new THREE.Vector3(fx, s.point.y + 3.2, fz),
+      rotY: trackYaw + 0.35,
+      variant: (i / fenceFlagStep) % 4,
+    });
+  }
+
+  const flagTimeUniform = { value: 0 };
+  if (flagPlacements.length > 0) {
+    const flagPoleGeo = new THREE.CylinderGeometry(0.032, 0.042, 3.6, 6);
+    flagPoleGeo.translate(0, 1.8, 0);
+    const flagPoleInst = new THREE.InstancedMesh(flagPoleGeo, railingMat, flagPlacements.length);
+    flagPlacements.forEach((fp, idx) => {
+      dummy.position.copy(fp.pos);
+      dummy.rotation.set(0, fp.rotY, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      flagPoleInst.setMatrixAt(idx, dummy.matrix);
+    });
+    flagPoleInst.instanceMatrix.needsUpdate = true;
+    flagPoleInst.frustumCulled = false;
+    staticGroup.add(flagPoleInst);
+    disposables.push(flagPoleGeo);
+
+    // Subdivided cloth plane anchored cleanly at x = 0 (pole edge), waving smoothly in the wind on GPU!
+    const flagClothGeo = new THREE.PlaneGeometry(2.2, 1.35, 10, 3);
+    flagClothGeo.translate(1.12, 2.92, 0);
+    disposables.push(flagClothGeo);
+
+    const variantKeys: ('country' | 'teamA' | 'teamB' | 'checkered')[] = [
+      'country',
+      'teamA',
+      'teamB',
+      'checkered',
+    ];
+    variantKeys.forEach((vKey, vIdx) => {
+      const subset = flagPlacements.filter((fp) => Math.floor(fp.variant) % 4 === vIdx);
+      if (subset.length === 0) return;
+
+      const fTex = createCircuitFlagTexture(vKey, circuitId);
+      fTex.anisotropy = textures.maxAniso;
+      const fMat = new THREE.MeshStandardMaterial({
+        map: fTex,
+        roughness: 0.72,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+      });
+      fMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = flagTimeUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            uniform float uTime;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            float pin = clamp(uv.x, 0.0, 1.0);
+            float phase = 0.0;
+            #ifdef USE_INSTANCING
+              phase = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.17;
+            #endif
+            float wave1 = sin(uTime * 5.4 - pin * 6.5 + phase) * 0.24 * pin;
+            float wave2 = cos(uTime * 8.2 - pin * 10.2 + phase * 1.7 + uv.y * 2.4) * 0.07 * pin;
+            transformed.z += wave1 + wave2;
+            transformed.y += sin(uTime * 4.1 - pin * 4.8 + phase) * 0.06 * pin;`
+          );
+      };
+
+      const flagInst = new THREE.InstancedMesh(flagClothGeo, fMat, subset.length);
+      subset.forEach((fp, idx) => {
+        dummy.position.copy(fp.pos);
+        dummy.rotation.set(0, fp.rotY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        flagInst.setMatrixAt(idx, dummy.matrix);
+      });
+      flagInst.instanceMatrix.needsUpdate = true;
+      flagInst.frustumCulled = false;
+      staticGroup.add(flagInst);
+      disposables.push(fTex, fMat);
+    });
+  }
+
+  // =========================================================================
+  // 7. LIT CITY SKYSCRAPERS WITH WARM/COOL/CYAN EMISSIVE WINDOWS + BLINKING ROOFTOP BEACONS
+  // =========================================================================
   const skylineRng = (seed: number) => {
     const v = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
     return v - Math.floor(v);
   };
   const skylineGeo = new THREE.BoxGeometry(1, 1, 1);
-  // Window-grid procedural facade texture for distant city towers
+
   const skyBldCanvas = document.createElement('canvas');
-  skyBldCanvas.width = 64;
-  skyBldCanvas.height = 128;
+  skyBldCanvas.width = 256;
+  skyBldCanvas.height = 512;
   const sbCtx = skyBldCanvas.getContext('2d')!;
-  sbCtx.fillStyle = '#536275';
-  sbCtx.fillRect(0, 0, 64, 128);
-  for (let wy = 6; wy < 124; wy += 8) {
-    for (let wx = 4; wx < 60; wx += 8) {
-      const lit = skylineRng(wx * 13 + wy * 7) > 0.42;
-      sbCtx.fillStyle = lit ? '#8aa2bc' : '#3a4656';
-      sbCtx.fillRect(wx, wy, 5, 4);
+
+  const skyEmissiveCanvas = document.createElement('canvas');
+  skyEmissiveCanvas.width = 256;
+  skyEmissiveCanvas.height = 512;
+  const seCtx = skyEmissiveCanvas.getContext('2d')!;
+
+  // Dark steel-glass modern architectural skyscraper facade
+  sbCtx.fillStyle = '#242c38';
+  sbCtx.fillRect(0, 0, 256, 512);
+  seCtx.fillStyle = '#000000';
+  seCtx.fillRect(0, 0, 256, 512);
+
+  // Subtle vertical architectural mullions & floor slabs
+  sbCtx.fillStyle = '#1b222c';
+  for (let x = 0; x < 256; x += 32) sbCtx.fillRect(x, 0, 4, 512);
+  for (let y = 0; y < 512; y += 16) sbCtx.fillRect(0, y, 256, 3);
+
+  const litPalette = ['#ffd57a', '#ffebb0', '#e6f1ff', '#7ee8fa', '#ffe08a'];
+  for (let wy = 5; wy < 504; wy += 16) {
+    // Occasional dark mechanical floor
+    if (wy % 144 === 5) continue;
+    const floorLitBias = 0.34 + skylineRng(wy * 3.7) * 0.36;
+    for (let wx = 6; wx < 248; wx += 16) {
+      const rVal = skylineRng(wx * 13.3 + wy * 7.1);
+      if (rVal < floorLitBias) {
+        const colHex = litPalette[Math.floor(skylineRng(wx * 29 + wy * 19) * litPalette.length)];
+        sbCtx.fillStyle = colHex;
+        sbCtx.fillRect(wx, wy, 10, 9);
+        seCtx.fillStyle = colHex;
+        seCtx.fillRect(wx, wy, 10, 9);
+      } else {
+        sbCtx.fillStyle = rVal > 0.8 ? '#394658' : '#18202b';
+        sbCtx.fillRect(wx, wy, 10, 9);
+      }
     }
   }
+
   const skyBldTex = new THREE.CanvasTexture(skyBldCanvas);
   skyBldTex.wrapS = THREE.RepeatWrapping;
   skyBldTex.wrapT = THREE.RepeatWrapping;
   skyBldTex.colorSpace = THREE.SRGBColorSpace;
 
+  const skyBldEmissiveTex = new THREE.CanvasTexture(skyEmissiveCanvas);
+  skyBldEmissiveTex.wrapS = THREE.RepeatWrapping;
+  skyBldEmissiveTex.wrapT = THREE.RepeatWrapping;
+  skyBldEmissiveTex.colorSpace = THREE.SRGBColorSpace;
+
   const skylineMat = new THREE.MeshStandardMaterial({
     map: skyBldTex,
-    roughness: 0.72,
-    metalness: 0.12,
-    envMapIntensity: 0.2,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: skyBldEmissiveTex,
+    emissiveIntensity: 0.72,
+    roughness: 0.52,
+    metalness: 0.28,
+    envMapIntensity: 0.32,
   });
-  disposables.push(skylineGeo, skyBldTex, skylineMat);
+  disposables.push(skylineGeo, skyBldTex, skyBldEmissiveTex, skylineMat);
 
   const skylineMatrices: { mat: THREE.Matrix4; shade: number }[] = [];
-  const towerCount = circuitId === 'monaco' ? 62 : 76;
-  const skylineBaseRadius = circuitId === 'monza' || circuitId === 'spa' ? 540 : 475;
+  const beaconPositions: number[] = [];
+  const beaconPhases: number[] = [];
+  const towerCount = circuitId === 'monaco' ? 68 : 84;
+  const skylineBaseRadius = circuitId === 'monza' || circuitId === 'spa' ? 520 : 455;
   for (let i = 0; i < towerCount; i++) {
     const angle = (i / towerCount) * Math.PI * 2 + (skylineRng(i * 3.1) - 0.5) * 0.04;
     // Keep Monaco's southern harbor open to the sea
@@ -1362,7 +1863,7 @@ export function createTrackEnvironment(
     const z = Math.sin(angle) * r;
     const w = 16 + skylineRng(i * 7.3) * 26;
     const d = 14 + skylineRng(i * 9.1) * 24;
-    const h = 26 + cluster * 78 + skylineRng(i * 11.9) * 58;
+    const h = 32 + cluster * 84 + skylineRng(i * 11.9) * 64;
 
     dummy.position.set(x, h * 0.5 - 3.0, z);
     dummy.rotation.set(0, -angle + (skylineRng(i * 13.7) - 0.5) * 0.5, 0);
@@ -1372,6 +1873,12 @@ export function createTrackEnvironment(
       mat: dummy.matrix.clone(),
       shade: 0.72 + skylineRng(i * 17.3) * 0.34,
     });
+
+    // Blinking red aviation warning beacons atop tall skyscrapers
+    if (h > 62) {
+      beaconPositions.push(x, h - 1.5, z);
+      beaconPhases.push(skylineRng(i * 23.1) * Math.PI * 2);
+    }
   }
 
   if (skylineMatrices.length > 0) {
@@ -1382,13 +1889,61 @@ export function createTrackEnvironment(
     );
     skylineMatrices.forEach((entry, idx) => {
       skylineInst.setMatrixAt(idx, entry.mat);
-      color.setRGB(entry.shade * 0.86, entry.shade * 0.92, entry.shade);
+      color.setRGB(entry.shade * 0.88, entry.shade * 0.93, entry.shade);
       skylineInst.setColorAt(idx, color);
     });
     skylineInst.instanceMatrix.needsUpdate = true;
     if (skylineInst.instanceColor) skylineInst.instanceColor.needsUpdate = true;
     skylineInst.frustumCulled = false;
     group.add(skylineInst);
+  }
+
+  const beaconUniforms = {
+    uTime: { value: 0 },
+  };
+  if (beaconPositions.length > 0) {
+    const beaconGeo = new THREE.BufferGeometry();
+    beaconGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(beaconPositions, 3)
+    );
+    beaconGeo.setAttribute(
+      'aPhase',
+      new THREE.Float32BufferAttribute(beaconPhases, 1)
+    );
+    const beaconMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: beaconUniforms,
+      vertexShader: `
+        attribute float aPhase;
+        uniform float uTime;
+        varying float vPulse;
+        void main() {
+          vPulse = smoothstep(-0.1, 0.85, sin(uTime * 2.8 + aPhase));
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp((1400.0 / max(10.0, -mvPos.z)) * (0.65 + 0.55 * vPulse), 2.5, 11.0);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        varying float vPulse;
+        void main() {
+          vec2 uv = gl_PointCoord - 0.5;
+          float d = length(uv);
+          if (d > 0.5) discard;
+          float glow = exp(-d * d * 18.0);
+          float core = smoothstep(0.24, 0.04, d);
+          vec3 col = mix(vec3(1.0, 0.08, 0.05), vec3(1.0, 0.65, 0.55), core);
+          gl_FragColor = vec4(col, (glow * 0.75 + core * 0.55) * (0.25 + 0.75 * vPulse));
+        }
+      `,
+    });
+    const beaconPoints = new THREE.Points(beaconGeo, beaconMat);
+    beaconPoints.frustumCulled = false;
+    group.add(beaconPoints);
+    disposables.push(beaconGeo, beaconMat);
   }
 
   let lodDrawAhead = 0.36;
@@ -1399,13 +1954,13 @@ export function createTrackEnvironment(
     floodlightPositions,
     setFloodlightIntensity: (strength: number) => {
       const s = THREE.MathUtils.clamp(strength, 0, 1);
-      lampMat.emissiveIntensity = 0.28 + s * 1.62;
-      if (haloMat) {
-        haloMat.opacity = 0.35 * s;
+      lampMat.emissiveIntensity = 0.32 + s * 1.95;
+      volConeUniforms.uStrength.value = s;
+      if (volConeInst) {
+        volConeInst.visible = s > 0.05;
       }
-      if (haloPoints) {
-        haloPoints.visible = s > 0.05;
-      }
+      // Brighten lit city skyscraper windows in overcast/rain/sunset; subtle glint in midday
+      skylineMat.emissiveIntensity = 0.34 + s * 1.15;
     },
     setLodProfile: (drawAhead: number, drawBehind: number, showSpectators: boolean) => {
       lodDrawAhead = drawAhead;
@@ -1417,6 +1972,10 @@ export function createTrackEnvironment(
       }
     },
     update: (time: number, playerTrackT: number, dt: number) => {
+      crowdTimeUniform.value = time;
+      flagTimeUniform.value = time;
+      beaconUniforms.uTime.value = time;
+
       // Subtle Mediterranean harbor shimmer on Monaco
       if (marinaWaterTex) {
         marinaWaterTex.offset.x = (time * 0.012) % 1;

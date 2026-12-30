@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   createCarLiveryTexture,
+  createHaloDecalTexture,
+  createHelmetTexture,
   createTireSidewallTexture,
   ProceduralTextureSet,
 } from './textures';
@@ -25,6 +27,7 @@ export interface F1CarRig {
     shiftPulse: number
   ) => void;
   setDriverHelmetVisible: (visible: boolean) => void;
+  setOnboardCameraView: (isOnboard: boolean) => void;
   setLivery: (livery: TeamLivery) => void;
   updateWheelDisplay: (
     gear: number,
@@ -1133,23 +1136,40 @@ export function createF1Car(
     toneMapped: false,
   });
 
-  // 7. Driver Helmet & Satin-Metallic Visor
+  // 7. Glossy Racing-Stripe Driver Helmet, Iridescent Tinted Visor & Exposed Carbon Halo
+  let currentHelmetTex = createHelmetTexture(livery, textures.maxAniso);
+  let currentHaloTex = createHaloDecalTexture(livery, textures.maxAniso);
+  ownedTextures.push(currentHelmetTex, currentHaloTex);
+
   const helmetMat = new THREE.MeshPhysicalMaterial({
-    color: livery.helmet,
-    metalness: 0.25,
-    roughness: 0.32,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 0.4,
+    color: 0xffffff,
+    map: currentHelmetTex,
+    metalness: 0.22,
+    roughness: 0.16,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 0.65,
   });
 
   const visorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0a1426,
-    metalness: 0.65,
-    roughness: 0.18,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.16,
-    envMapIntensity: 0.45,
+    color: 0x09162e,
+    metalness: 0.82,
+    roughness: 0.1,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.06,
+    envMapIntensity: 0.85,
+  });
+
+  const haloCarbonMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: currentHaloTex,
+    normalMap: textures.carbonNormal,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    metalness: 0.24,
+    roughness: 0.34,
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.22,
+    envMapIntensity: 0.5,
   });
 
   // 8. Emissive Rear FIA Rain / ERS LED Blade
@@ -1200,6 +1220,7 @@ export function createF1Car(
     solidPaintMat,
     accentMat,
     carbonMat,
+    haloCarbonMat,
     darkCavityMat,
     tireMat,
     tireSidewallMat,
@@ -1342,35 +1363,90 @@ export function createF1Car(
   rightPod.receiveShadow = true;
   bodyTiltGroup.add(rightPod);
 
-  // Sidepod Radiator Intake Mouths, Overhanging Upper Carbon Lips, Accent Waist Trim & 3D Cooling Louver Gills
-  const intakeMouthGeo = new THREE.BoxGeometry(0.41, 0.165, 0.12);
-  const intakeLipGeo = new THREE.BoxGeometry(0.46, 0.024, 0.18);
-  const intakeVaneGeo = new THREE.BoxGeometry(0.38, 0.012, 0.14);
-  const gillSlatGeo = new THREE.BoxGeometry(0.11, 0.016, 0.052);
-  const noseCamGeo = new THREE.BoxGeometry(0.085, 0.028, 0.095);
+  // Sculpted Curved Overbite Sidepod Radiator Intakes, Curved Airfoil Splitter Vanes & Teardrop Nose Cam Pods
+  const intakeMouthShape = new THREE.Shape();
+  intakeMouthShape.moveTo(-0.20, -0.055);
+  intakeMouthShape.quadraticCurveTo(0.0, -0.088, 0.20, -0.045);
+  intakeMouthShape.quadraticCurveTo(0.22, 0.02, 0.185, 0.072);
+  intakeMouthShape.quadraticCurveTo(0.0, 0.095, -0.19, 0.068);
+  intakeMouthShape.quadraticCurveTo(-0.22, 0.015, -0.20, -0.055);
+  const intakeMouthGeo = new THREE.ExtrudeGeometry(intakeMouthShape, {
+    depth: 0.11,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.01,
+    bevelSegments: 3,
+    curveSegments: 14,
+  });
+  intakeMouthGeo.center();
+  intakeMouthGeo.computeVertexNormals();
+
+  const intakeLipShape = new THREE.Shape();
+  intakeLipShape.moveTo(-0.23, 0.0);
+  intakeLipShape.quadraticCurveTo(0.0, 0.032, 0.23, -0.008);
+  intakeLipShape.quadraticCurveTo(0.24, -0.022, 0.21, -0.024);
+  intakeLipShape.quadraticCurveTo(0.0, 0.006, -0.21, -0.02);
+  intakeLipShape.closePath();
+  const intakeLipGeo = new THREE.ExtrudeGeometry(intakeLipShape, {
+    depth: 0.17,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.007,
+    bevelSegments: 3,
+    curveSegments: 14,
+  });
+  intakeLipGeo.center();
+  intakeLipGeo.computeVertexNormals();
+
+  const intakeVaneGeo = new THREE.CapsuleGeometry(0.008, 0.34, 4, 8);
+  intakeVaneGeo.rotateZ(Math.PI / 2);
+  intakeVaneGeo.scale(1, 0.65, 3.8);
+
+  const gillSlatGeo = new THREE.CapsuleGeometry(0.008, 0.095, 4, 8);
+  gillSlatGeo.rotateZ(Math.PI / 2);
+  gillSlatGeo.scale(1, 0.55, 2.2);
+
+  // Teardrop aerodynamic FIA nose-flank broadcast camera pod (zero flat boxes)
+  const noseCamShape = new THREE.Shape();
+  noseCamShape.moveTo(0, -0.048);
+  noseCamShape.quadraticCurveTo(0.042, -0.038, 0.036, 0.015);
+  noseCamShape.quadraticCurveTo(0.018, 0.052, 0, 0.056);
+  noseCamShape.quadraticCurveTo(-0.018, 0.052, -0.036, 0.015);
+  noseCamShape.quadraticCurveTo(-0.042, -0.038, 0, -0.048);
+  const noseCamGeo = new THREE.ExtrudeGeometry(noseCamShape, {
+    depth: 0.022,
+    bevelEnabled: true,
+    bevelThickness: 0.007,
+    bevelSize: 0.006,
+    bevelSegments: 3,
+    curveSegments: 12,
+  });
+  noseCamGeo.rotateX(Math.PI / 2);
+  noseCamGeo.center();
+  noseCamGeo.computeVertexNormals();
   ownedGeometries.push(intakeMouthGeo, intakeLipGeo, intakeVaneGeo, gillSlatGeo, noseCamGeo);
 
   for (const side of [-1, 1]) {
-    // Deep recessed dark radiator cavity mouth under the sidepod overbite
+    // Deep recessed curved radiator cavity mouth under the sidepod overbite
     const mouth = new THREE.Mesh(intakeMouthGeo, darkCavityMat);
     mouth.position.set(side * 0.50, 0.485, 0.62);
     mouth.rotation.y = side * -0.14;
     bodyTiltGroup.add(mouth);
 
-    // Sleek overhanging carbon upper intake lip ("overbite" shark-mouth)
+    // Sleek overhanging curved upper intake lip ("overbite" shark-mouth)
     const lip = new THREE.Mesh(intakeLipGeo, solidPaintMat);
-    lip.position.set(side * 0.51, 0.58, 0.66);
+    lip.position.set(side * 0.51, 0.576, 0.665);
     lip.rotation.y = side * -0.14;
     lip.rotation.x = 0.08;
     bodyTiltGroup.add(lip);
 
-    // Internal horizontal carbon flow-splitter vane inside radiator mouth
+    // Internal sculpted carbon airfoil flow-splitter vane inside radiator mouth
     const vane = new THREE.Mesh(intakeVaneGeo, carbonMat);
-    vane.position.set(side * 0.50, 0.485, 0.64);
+    vane.position.set(side * 0.50, 0.488, 0.64);
     vane.rotation.y = side * -0.14;
     bodyTiltGroup.add(vane);
 
-    // Curved 3D accent pinstripe tracing the sidepod lower waist & nose flank (like Aston Martin photos!)
+    // Curved 3D accent pinstripe tracing the sidepod lower waist & nose flank
     const waistCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(side * 0.21, 0.34, 1.48),
       new THREE.Vector3(side * 0.31, 0.39, 0.84),
@@ -1384,7 +1460,7 @@ export function createF1Car(
     const waistStrip = new THREE.Mesh(waistGeo, accentMat);
     bodyTiltGroup.add(waistStrip);
 
-    // 7 physical 3D angled cooling louver gills along upper engine-cover shoulder
+    // 7 sculpted 3D angled cooling louver gills along upper engine-cover shoulder
     for (let g = 0; g < 7; g++) {
       const t = g / 6;
       const gill = new THREE.Mesh(gillSlatGeo, darkCavityMat);
@@ -1398,15 +1474,15 @@ export function createF1Car(
       bodyTiltGroup.add(gill);
     }
 
-    // FIA nose-flank broadcast camera pods ahead of cockpit bulkhead
+    // Sculpted aerodynamic teardrop FIA nose-flank broadcast camera pods
     const noseCam = new THREE.Mesh(noseCamGeo, carbonMat);
-    noseCam.position.set(side * 0.225, 0.41, 1.44);
-    noseCam.rotation.y = side * -0.12;
+    noseCam.position.set(side * 0.23, 0.41, 1.44);
+    noseCam.rotation.y = side * -0.14;
     bodyTiltGroup.add(noseCam);
   }
 
   // =========================================================================
-  // 3. OVAL FIA AIRBOX ROLL HOOP, DORSAL SHARK FIN & BROADCAST T-CAM
+  // 3. OVAL FIA AIRBOX ROLL HOOP, DORSAL SHARK FIN & BROADCAST T-CAM POD
   // =========================================================================
   const sharkFin = new THREE.Mesh(geos.sharkFinGeo, paintMat);
   sharkFin.castShadow = castShadows;
@@ -1425,7 +1501,7 @@ export function createF1Car(
   airboxInner.position.set(0, 0.895, -0.4);
   bodyTiltGroup.add(airboxInner);
 
-  // Crisp accent roll-hoop border ring around airbox scoop (signature detail from Photos 1, 3, 5!)
+  // Crisp accent roll-hoop border ring around airbox scoop
   const airboxTrimGeo = new THREE.TorusGeometry(0.118, 0.011, 8, 18, Math.PI * 1.15);
   ownedGeometries.push(airboxTrimGeo);
   const airboxTrim = new THREE.Mesh(airboxTrimGeo, accentMat);
@@ -1433,11 +1509,35 @@ export function createF1Car(
   airboxTrim.rotation.z = -Math.PI * 0.075;
   bodyTiltGroup.add(airboxTrim);
 
-  // Broadcast T-Cam atop airbox (carbon stalk + horizontal twin-lens housing with yellow FIA cap)
-  const tcamStemGeo = new THREE.BoxGeometry(0.036, 0.135, 0.068);
-  const tcamBarGeo = new THREE.BoxGeometry(0.31, 0.034, 0.062);
-  const tcamCapGeo = new THREE.BoxGeometry(0.318, 0.016, 0.066);
-  const tcamWingletGeo = new THREE.BoxGeometry(0.24, 0.012, 0.048);
+  // Broadcast T-Cam atop airbox grouped into tcamPodGroup (hidden in onboard T-Cam so ZERO yellow box clips view!)
+  const tcamPodGroup = new THREE.Group();
+  const tcamStemShape = new THREE.Shape();
+  tcamStemShape.moveTo(-0.016, -0.032);
+  tcamStemShape.quadraticCurveTo(0.018, 0, 0.016, 0.032);
+  tcamStemShape.lineTo(-0.016, 0.032);
+  tcamStemShape.quadraticCurveTo(-0.02, 0, -0.016, -0.032);
+  const tcamStemGeo = new THREE.ExtrudeGeometry(tcamStemShape, {
+    depth: 0.125,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+  });
+  tcamStemGeo.rotateX(-Math.PI / 2);
+  tcamStemGeo.center();
+  tcamStemGeo.computeVertexNormals();
+
+  const tcamBarGeo = new THREE.CapsuleGeometry(0.017, 0.27, 6, 12);
+  tcamBarGeo.rotateZ(Math.PI / 2);
+  tcamBarGeo.scale(1, 0.92, 1.65);
+
+  const tcamCapGeo = new THREE.CapsuleGeometry(0.011, 0.28, 6, 12);
+  tcamCapGeo.rotateZ(Math.PI / 2);
+  tcamCapGeo.scale(1, 0.65, 1.5);
+
+  const tcamWingletGeo = new THREE.CapsuleGeometry(0.008, 0.21, 4, 10);
+  tcamWingletGeo.rotateZ(Math.PI / 2);
+  tcamWingletGeo.scale(1, 0.6, 2.2);
   ownedGeometries.push(tcamStemGeo, tcamBarGeo, tcamCapGeo, tcamWingletGeo);
 
   const tcamStem = new THREE.Mesh(tcamStemGeo, carbonMat);
@@ -1445,18 +1545,74 @@ export function createF1Car(
   const tcamBar = new THREE.Mesh(tcamBarGeo, carbonMat);
   tcamBar.position.set(0, 1.14, -0.46);
   const tcamCap = new THREE.Mesh(tcamCapGeo, isPlayerCar ? tcamYellowMat : accentMat);
-  tcamCap.position.set(0, 1.16, -0.46);
+  tcamCap.position.set(0, 1.158, -0.46);
   const tcamLowerWing = new THREE.Mesh(tcamWingletGeo, carbonMat);
   tcamLowerWing.position.set(0, 1.03, -0.44);
-  bodyTiltGroup.add(tcamStem, tcamBar, tcamCap, tcamLowerWing);
+  tcamPodGroup.add(tcamStem, tcamBar, tcamCap, tcamLowerWing);
+  bodyTiltGroup.add(tcamPodGroup);
 
   // =========================================================================
-  // 4. COCKPIT TUB, FIA PADDING, DRIVER HELMET & ANIMATED BUTTERFLY WHEEL + HANDS
+  // 4. SCULPTED CARBON COCKPIT TUB, CURVED HEADRESTS, GLOSSY 3D HELMET & WHEEL
   // =========================================================================
-  const cockpitGeo = new THREE.BoxGeometry(0.44, 0.16, 0.92);
-  const padSideGeo = new THREE.BoxGeometry(0.055, 0.12, 0.68);
-  const padHeadGeo = new THREE.BoxGeometry(0.32, 0.14, 0.12);
-  ownedGeometries.push(cockpitGeo, padSideGeo, padHeadGeo);
+  // Ergonomic curved U-shaped carbon cockpit coaming & recessed dark survival cell (ZERO flat boxes)
+  const cockpitWellShape = new THREE.Shape();
+  cockpitWellShape.moveTo(-0.21, -0.44);
+  cockpitWellShape.quadraticCurveTo(0, -0.48, 0.21, -0.44);
+  cockpitWellShape.quadraticCurveTo(0.24, -0.05, 0.20, 0.36);
+  cockpitWellShape.quadraticCurveTo(0, 0.45, -0.20, 0.36);
+  cockpitWellShape.quadraticCurveTo(-0.24, -0.05, -0.21, -0.44);
+  const cockpitWellGeo = new THREE.ExtrudeGeometry(cockpitWellShape, {
+    depth: 0.14,
+    bevelEnabled: false,
+    curveSegments: 16,
+  });
+  cockpitWellGeo.rotateX(Math.PI / 2);
+  cockpitWellGeo.center();
+  cockpitWellGeo.computeVertexNormals();
+
+  // Smooth curved carbon cockpit rim tube sweeping around the survival cell opening
+  const coamingCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.23, 0.655, -0.36),
+    new THREE.Vector3(-0.255, 0.648, -0.06),
+    new THREE.Vector3(-0.225, 0.65, 0.32),
+    new THREE.Vector3(0.0, 0.675, 0.50),
+    new THREE.Vector3(0.225, 0.65, 0.32),
+    new THREE.Vector3(0.255, 0.648, -0.06),
+    new THREE.Vector3(0.23, 0.655, -0.36),
+  ]);
+  const coamingGeo = new THREE.TubeGeometry(coamingCurve, 32, 0.028, 10, false);
+  coamingGeo.scale(1.0, 0.85, 1.0);
+
+  // Sculpted curved ergonomic FIA side headrest bolsters (beveled curves wrapping smoothly behind driver)
+  const bolsterShape = new THREE.Shape();
+  bolsterShape.moveTo(-0.34, -0.04);
+  bolsterShape.quadraticCurveTo(-0.18, 0.072, 0.12, 0.056);
+  bolsterShape.quadraticCurveTo(0.30, 0.04, 0.34, -0.025);
+  bolsterShape.lineTo(0.32, -0.065);
+  bolsterShape.quadraticCurveTo(0.0, -0.075, -0.32, -0.065);
+  bolsterShape.closePath();
+  const padSideGeo = new THREE.ExtrudeGeometry(bolsterShape, {
+    depth: 0.042,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
+    bevelSegments: 4,
+    curveSegments: 16,
+  });
+  padSideGeo.rotateY(Math.PI / 2);
+  padSideGeo.center();
+  padSideGeo.computeVertexNormals();
+
+  // Contoured curved U-shaped rear headrest foam collar behind the driver helmet
+  const headrestCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.185, 0.66, -0.18),
+    new THREE.Vector3(-0.155, 0.695, -0.30),
+    new THREE.Vector3(0.0, 0.725, -0.355),
+    new THREE.Vector3(0.155, 0.695, -0.30),
+    new THREE.Vector3(0.185, 0.66, -0.18),
+  ]);
+  const padHeadGeo = new THREE.TubeGeometry(headrestCurve, 22, 0.042, 10, false);
+  ownedGeometries.push(cockpitWellGeo, coamingGeo, padSideGeo, padHeadGeo);
 
   const cockpitPadRedMat = new THREE.MeshStandardMaterial({
     color: livery.accent,
@@ -1503,9 +1659,12 @@ export function createF1Car(
     alcantaraMat
   );
 
-  const cockpit = new THREE.Mesh(cockpitGeo, darkCavityMat);
+  const cockpit = new THREE.Mesh(cockpitWellGeo, darkCavityMat);
   cockpit.position.set(0, 0.56, 0.02);
   bodyTiltGroup.add(cockpit);
+
+  const cockpitCoaming = new THREE.Mesh(coamingGeo, carbonMat);
+  bodyTiltGroup.add(cockpitCoaming);
 
   const cockpitAo = new THREE.Mesh(aoQuadGeo, creviceAoMat);
   cockpitAo.rotation.x = -Math.PI / 2;
@@ -1518,42 +1677,87 @@ export function createF1Car(
       padSideGeo,
       isPlayerCar ? cockpitPadRedMat : cockpitPadDarkMat
     );
-    bolster.position.set(side * 0.215, 0.62, -0.02);
+    bolster.position.set(side * 0.218, 0.642, -0.02);
+    bolster.rotation.z = side * -0.14;
     bodyTiltGroup.add(bolster);
   }
   const headrestPad = new THREE.Mesh(padHeadGeo, cockpitPadDarkMat);
-  headrestPad.position.set(0, 0.66, -0.34);
   bodyTiltGroup.add(headrestPad);
 
-  // Driver Helmet Group (hidden in player onboard T-Cam so camera never clips inside helmet)
+  // Glossy Rounded 3D F1 Driver Helmet (visible at bottom-center of T-Cam, Chase & Showroom!)
   const driverHelmetGroup = new THREE.Group();
-  const helmetGeo = new THREE.SphereGeometry(0.165, 20, 16);
+  const helmetGeo = new THREE.SphereGeometry(0.162, 28, 22);
   ownedGeometries.push(helmetGeo);
   const helmet = new THREE.Mesh(helmetGeo, helmetMat);
-  helmet.scale.set(0.94, 1.0, 1.13);
-  helmet.position.set(0, 0.70, -0.10);
+  helmet.scale.set(0.94, 0.98, 1.14);
+  helmet.position.set(0, 0.715, -0.105);
+  helmet.castShadow = castShadows;
   driverHelmetGroup.add(helmet);
 
-  const helmetStripeGeo = new THREE.BoxGeometry(0.055, 0.02, 0.34);
-  ownedGeometries.push(helmetStripeGeo);
-  const helmetStripe = new THREE.Mesh(helmetStripeGeo, carbonMat);
-  helmetStripe.position.set(0, 0.865, -0.10);
-  driverHelmetGroup.add(helmetStripe);
+  // Sculpted lower chin guard fairing (gives authentic full-face Bell/Schuberth F1 helmet profile)
+  const chinGuardGeo = new THREE.CylinderGeometry(0.135, 0.148, 0.105, 22, 1, false, -Math.PI * 0.45, Math.PI * 0.9);
+  ownedGeometries.push(chinGuardGeo);
+  const chinGuard = new THREE.Mesh(chinGuardGeo, helmetMat);
+  chinGuard.position.set(0, 0.652, -0.055);
+  chinGuard.scale.set(0.96, 1.0, 1.06);
+  driverHelmetGroup.add(chinGuard);
 
+  // Dark reflective iridium curved F1 visor + upper visor tear-off strip
   const visorGeo = new THREE.SphereGeometry(
-    0.169,
-    16,
-    10,
-    -Math.PI * 0.34,
-    Math.PI * 0.68,
+    0.167,
+    24,
+    14,
+    -Math.PI * 0.36,
+    Math.PI * 0.72,
     Math.PI * 0.28,
-    Math.PI * 0.28
+    Math.PI * 0.27
   );
-  ownedGeometries.push(visorGeo);
+  const visorBrowGeo = new THREE.SphereGeometry(
+    0.169,
+    24,
+    8,
+    -Math.PI * 0.35,
+    Math.PI * 0.7,
+    Math.PI * 0.245,
+    Math.PI * 0.055
+  );
+  ownedGeometries.push(visorGeo, visorBrowGeo);
+
   const visor = new THREE.Mesh(visorGeo, visorMat);
   visor.rotation.y = Math.PI * 0.5;
-  visor.position.set(0, 0.71, -0.08);
+  visor.scale.set(1.13, 0.98, 0.94);
+  visor.position.set(0, 0.718, -0.095);
   driverHelmetGroup.add(visor);
+
+  const visorBrow = new THREE.Mesh(visorBrowGeo, accentMat);
+  visorBrow.rotation.y = Math.PI * 0.5;
+  visorBrow.scale.set(1.13, 0.98, 0.94);
+  visorBrow.position.set(0, 0.72, -0.095);
+  driverHelmetGroup.add(visorBrow);
+
+  // Sculpted clear-carbon rear aerodynamic helmet winglet / spoiler (replaces boxy top stripe!)
+  const helmetSpoilerShape = new THREE.Shape();
+  helmetSpoilerShape.moveTo(-0.088, 0);
+  helmetSpoilerShape.quadraticCurveTo(0, 0.042, 0.088, 0);
+  helmetSpoilerShape.lineTo(0.072, -0.036);
+  helmetSpoilerShape.quadraticCurveTo(0, -0.012, -0.072, -0.036);
+  helmetSpoilerShape.closePath();
+  const helmetSpoilerGeo = new THREE.ExtrudeGeometry(helmetSpoilerShape, {
+    depth: 0.014,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+    curveSegments: 12,
+  });
+  helmetSpoilerGeo.rotateX(Math.PI * 0.68);
+  helmetSpoilerGeo.center();
+  helmetSpoilerGeo.computeVertexNormals();
+  ownedGeometries.push(helmetSpoilerGeo);
+  const helmetSpoiler = new THREE.Mesh(helmetSpoilerGeo, carbonMat);
+  helmetSpoiler.position.set(0, 0.808, -0.255);
+  driverHelmetGroup.add(helmetSpoiler);
+
   bodyTiltGroup.add(driverHelmetGroup);
 
   // =========================================================================
@@ -1709,12 +1913,18 @@ export function createF1Car(
     }
 
     const gripGeo = new THREE.CapsuleGeometry(0.019, 0.095, 6, 12);
-    const paddleGeo = new THREE.BoxGeometry(0.056, 0.024, 0.005);
-    const palmGeo = new THREE.BoxGeometry(0.044, 0.072, 0.036);
-    const knuckleGeo = new THREE.BoxGeometry(0.048, 0.018, 0.032);
-    const thumbGeo = new THREE.CapsuleGeometry(0.0105, 0.032, 4, 8);
-    const fingerGeo = new THREE.CapsuleGeometry(0.0085, 0.03, 4, 8);
-    const cuffGeo = new THREE.CylinderGeometry(0.028, 0.031, 0.042, 12);
+    const paddleGeo = new THREE.CapsuleGeometry(0.008, 0.044, 4, 8);
+    paddleGeo.rotateZ(Math.PI / 2);
+    paddleGeo.scale(1, 1.35, 0.35);
+    // Smooth organic curved gloved palm + sculpted knuckle guard (zero blocky hand cubes)
+    const palmGeo = new THREE.CapsuleGeometry(0.023, 0.042, 8, 14);
+    palmGeo.scale(0.92, 1.0, 0.78);
+    const knuckleGeo = new THREE.CapsuleGeometry(0.011, 0.036, 6, 10);
+    knuckleGeo.rotateZ(Math.PI / 2);
+    knuckleGeo.scale(1.0, 0.82, 0.95);
+    const thumbGeo = new THREE.CapsuleGeometry(0.0105, 0.032, 6, 10);
+    const fingerGeo = new THREE.CapsuleGeometry(0.0085, 0.03, 6, 10);
+    const cuffGeo = new THREE.CylinderGeometry(0.027, 0.031, 0.044, 14);
     cuffGeo.rotateX(Math.PI / 2);
     ownedGeometries.push(
       gripGeo,
@@ -1746,11 +1956,13 @@ export function createF1Car(
       handGroup.rotation.z = side * -0.08;
 
       const palm = new THREE.Mesh(palmGeo, gloveMat);
-      palm.position.set(side * 0.014, 0, -0.008);
+      palm.position.set(side * 0.012, -0.002, -0.008);
+      palm.rotation.x = 0.18;
       handGroup.add(palm);
 
       const knuckle = new THREE.Mesh(knuckleGeo, gloveAccentMat);
-      knuckle.position.set(side * 0.016, 0.014, -0.014);
+      knuckle.position.set(side * 0.013, 0.014, -0.014);
+      knuckle.rotation.y = side * -0.18;
       handGroup.add(knuckle);
 
       const thumb = new THREE.Mesh(thumbGeo, gloveMat);
@@ -1786,7 +1998,7 @@ export function createF1Car(
       handGroup.add(cuff);
 
       const cuffStripe = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0295, 0.0305, 0.009, 12),
+        new THREE.CylinderGeometry(0.029, 0.030, 0.009, 14),
         gloveAccentMat
       );
       cuffStripe.geometry.rotateX(Math.PI / 2);
@@ -1804,15 +2016,19 @@ export function createF1Car(
       steeringWheelPivot.add(handGroup);
     }
 
-    const shoulderGeo = new THREE.SphereGeometry(0.072, 12, 10);
-    const torsoGeo = new THREE.BoxGeometry(0.34, 0.16, 0.18);
-    const beltGeo = new THREE.BoxGeometry(0.052, 0.014, 0.24);
-    const armUnitGeo = new THREE.CylinderGeometry(0.033, 0.044, 1.0, 12);
-    const forearmUnitGeo = new THREE.CylinderGeometry(0.027, 0.036, 1.0, 12);
+    const shoulderGeo = new THREE.SphereGeometry(0.072, 14, 12);
+    const torsoGeo = new THREE.CapsuleGeometry(0.115, 0.14, 8, 16);
+    torsoGeo.rotateZ(Math.PI / 2);
+    torsoGeo.scale(1.0, 0.68, 0.86);
+    const beltGeo = new THREE.CapsuleGeometry(0.018, 0.21, 6, 10);
+    beltGeo.rotateX(Math.PI / 2);
+    beltGeo.scale(1.25, 0.36, 1.0);
+    const armUnitGeo = new THREE.CylinderGeometry(0.033, 0.044, 1.0, 14);
+    const forearmUnitGeo = new THREE.CylinderGeometry(0.027, 0.036, 1.0, 14);
     ownedGeometries.push(shoulderGeo, torsoGeo, beltGeo, armUnitGeo, forearmUnitGeo);
 
     const torso = new THREE.Mesh(torsoGeo, suitMat);
-    torso.position.set(0, 0.55, -0.1);
+    torso.position.set(0, 0.555, -0.1);
     torso.rotation.x = 0.32;
     bodyTiltGroup.add(torso);
 
@@ -1867,25 +2083,16 @@ export function createF1Car(
   bodyTiltGroup.add(steeringWheelPivot);
 
   // =========================================================================
-  // 5. SCULPTED HALO, PITOT SENSOR & AERODYNAMIC HOODED SIDE MIRRORS
+  // 5. EXPOSED CARBON HALO WITH SPONSOR DECALS, PITOT & SCULPTED WING MIRRORS
   // =========================================================================
-  const haloArch = new THREE.Mesh(geos.haloTubeGeo, solidPaintMat);
+  const haloArch = new THREE.Mesh(geos.haloTubeGeo, haloCarbonMat);
   haloArch.castShadow = castShadows;
   bodyTiltGroup.add(haloArch);
-
-  const haloAccentGeo = new THREE.BoxGeometry(0.016, 0.014, 0.38);
-  ownedGeometries.push(haloAccentGeo);
-  for (const side of [-1, 1]) {
-    const strip = new THREE.Mesh(haloAccentGeo, accentMat);
-    strip.position.set(side * 0.365, 0.775, 0.14);
-    strip.rotation.y = side * -0.18;
-    bodyTiltGroup.add(strip);
-  }
 
   const haloPillar = createAeroWishboneRod(
     new THREE.Vector3(0, 0.61, 0.74),
     new THREE.Vector3(0, 0.84, 0.63),
-    0.021,
+    0.02,
     carbonMat,
     true
   );
@@ -1894,7 +2101,8 @@ export function createF1Car(
 
   // Nose Pitot Tube & Aero Sensor Mast ahead of Halo
   const pitotGeo = new THREE.CylinderGeometry(0.005, 0.007, 0.185, 8);
-  const pitotTipGeo = new THREE.BoxGeometry(0.048, 0.008, 0.012);
+  const pitotTipGeo = new THREE.CapsuleGeometry(0.004, 0.042, 4, 8);
+  pitotTipGeo.rotateZ(Math.PI / 2);
   ownedGeometries.push(pitotGeo, pitotTipGeo);
   const pitot = new THREE.Mesh(pitotGeo, metalMat);
   pitot.position.set(0, 0.695, 1.04);
@@ -1902,14 +2110,52 @@ export function createF1Car(
   pitotTip.position.set(0, 0.785, 1.04);
   bodyTiltGroup.add(pitot, pitotTip);
 
-  // Aerodynamic Sculpted Wing Mirrors with Flow-Conditioner Hood + Dual Carbon Stalks
-  const mirrorHousingGeo = new THREE.BoxGeometry(0.20, 0.068, 0.088);
-  const mirrorHoodGeo = new THREE.BoxGeometry(0.23, 0.014, 0.105);
-  const mirrorGlassGeo = new THREE.PlaneGeometry(0.178, 0.052);
+  // Sculpted Aerodynamic Wing Mirrors (smooth beveled teardrop pods + curved carbon aero brow + slim stalks)
+  const mirrorBodyShape = new THREE.Shape();
+  mirrorBodyShape.moveTo(-0.095, -0.024);
+  mirrorBodyShape.quadraticCurveTo(0, -0.036, 0.092, -0.02);
+  mirrorBodyShape.quadraticCurveTo(0.112, 0.005, 0.088, 0.032);
+  mirrorBodyShape.quadraticCurveTo(0, 0.04, -0.09, 0.03);
+  mirrorBodyShape.quadraticCurveTo(-0.11, 0.004, -0.095, -0.024);
+  const mirrorHousingGeo = new THREE.ExtrudeGeometry(mirrorBodyShape, {
+    depth: 0.068,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.009,
+    bevelSegments: 4,
+    curveSegments: 14,
+  });
+  mirrorHousingGeo.center();
+  mirrorHousingGeo.computeVertexNormals();
+
+  const mirrorHoodShape = new THREE.Shape();
+  mirrorHoodShape.moveTo(-0.115, -0.004);
+  mirrorHoodShape.quadraticCurveTo(0, 0.016, 0.115, -0.004);
+  mirrorHoodShape.lineTo(0.11, -0.012);
+  mirrorHoodShape.quadraticCurveTo(0, 0.005, -0.11, -0.012);
+  mirrorHoodShape.closePath();
+  const mirrorHoodGeo = new THREE.ExtrudeGeometry(mirrorHoodShape, {
+    depth: 0.095,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+    curveSegments: 14,
+  });
+  mirrorHoodGeo.center();
+  mirrorHoodGeo.computeVertexNormals();
+
+  const mirrorGlassShape = new THREE.Shape();
+  mirrorGlassShape.moveTo(-0.082, -0.018);
+  mirrorGlassShape.quadraticCurveTo(0, -0.026, 0.082, -0.016);
+  mirrorGlassShape.quadraticCurveTo(0.094, 0.004, 0.078, 0.022);
+  mirrorGlassShape.quadraticCurveTo(0, 0.028, -0.078, 0.022);
+  mirrorGlassShape.quadraticCurveTo(-0.092, 0.004, -0.082, -0.018);
+  const mirrorGlassGeo = new THREE.ShapeGeometry(mirrorGlassShape, 12);
   const mirrorGlassMat = new THREE.MeshStandardMaterial({
-    color: 0xaad2ef,
-    metalness: 0.92,
-    roughness: 0.06,
+    color: 0xb2d8f5,
+    metalness: 0.94,
+    roughness: 0.05,
     envMapIntensity: 0.95,
   });
   ownedGeometries.push(mirrorHousingGeo, mirrorHoodGeo, mirrorGlassGeo);
@@ -1919,14 +2165,14 @@ export function createF1Car(
     const mirrorStalkA = createAeroWishboneRod(
       new THREE.Vector3(side * 0.31, 0.59, 0.56),
       new THREE.Vector3(side * 0.58, 0.685, 0.56),
-      0.011,
+      0.01,
       carbonMat,
       true
     );
     const mirrorStalkB = createAeroWishboneRod(
       new THREE.Vector3(side * 0.58, 0.58, 0.53),
       new THREE.Vector3(side * 0.62, 0.68, 0.55),
-      0.01,
+      0.009,
       carbonMat,
       true
     );
@@ -1934,18 +2180,18 @@ export function createF1Car(
     bodyTiltGroup.add(mirrorStalkA, mirrorStalkB);
 
     const mirrorHousing = new THREE.Mesh(mirrorHousingGeo, solidPaintMat);
-    mirrorHousing.position.set(side * 0.62, 0.695, 0.555);
+    mirrorHousing.position.set(side * 0.62, 0.695, 0.558);
     mirrorHousing.rotation.y = side * -0.14;
     mirrorHousing.castShadow = castShadows;
     bodyTiltGroup.add(mirrorHousing);
 
     const mirrorHood = new THREE.Mesh(mirrorHoodGeo, carbonMat);
-    mirrorHood.position.set(side * 0.625, 0.735, 0.56);
+    mirrorHood.position.set(side * 0.625, 0.742, 0.562);
     mirrorHood.rotation.y = side * -0.14;
     bodyTiltGroup.add(mirrorHood);
 
     const mirrorGlass = new THREE.Mesh(mirrorGlassGeo, mirrorGlassMat);
-    mirrorGlass.position.set(side * 0.62, 0.695, 0.508);
+    mirrorGlass.position.set(side * 0.62, 0.695, 0.509);
     mirrorGlass.rotation.y = Math.PI + side * -0.14;
     bodyTiltGroup.add(mirrorGlass);
   }
@@ -2059,16 +2305,50 @@ export function createF1Car(
   drsFlapPivot.add(drsFlapMesh);
   bodyTiltGroup.add(drsFlapPivot);
 
-  // Multi-Channel Rear Venturi Diffuser + 6 Strakes + Titanium Exhaust + Dual Wastegates + FIA Rain LED
-  const diffuserTopGeo = new THREE.BoxGeometry(1.06, 0.036, 0.52);
+  // Multi-Channel Rear Venturi Diffuser + 6 Strakes + Titanium Exhaust + Dual Wastegates + Rounded FIA Rain LED Pod
+  const diffuserArchShape = new THREE.Shape();
+  diffuserArchShape.moveTo(-0.53, 0);
+  diffuserArchShape.quadraticCurveTo(0, 0.048, 0.53, 0);
+  diffuserArchShape.lineTo(0.51, -0.022);
+  diffuserArchShape.quadraticCurveTo(0, 0.022, -0.51, -0.022);
+  diffuserArchShape.closePath();
+  const diffuserTopGeo = new THREE.ExtrudeGeometry(diffuserArchShape, {
+    depth: 0.52,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 14,
+  });
+  diffuserTopGeo.center();
+  diffuserTopGeo.computeVertexNormals();
+
   const exhaustGeo = new THREE.CylinderGeometry(0.056, 0.062, 0.32, 16);
   exhaustGeo.rotateX(Math.PI / 2);
   const exhaustBoreGeo = new THREE.CylinderGeometry(0.044, 0.044, 0.04, 14);
   exhaustBoreGeo.rotateX(Math.PI / 2);
   const wastegateGeo = new THREE.CylinderGeometry(0.021, 0.023, 0.24, 10);
   wastegateGeo.rotateX(Math.PI / 2);
-  const rainLightHousingGeo = new THREE.BoxGeometry(0.088, 0.18, 0.08);
-  const rainLightGeo = new THREE.BoxGeometry(0.052, 0.145, 0.028);
+
+  const rainPodShape = new THREE.Shape();
+  rainPodShape.moveTo(-0.042, -0.088);
+  rainPodShape.quadraticCurveTo(0.048, -0.088, 0.044, 0);
+  rainPodShape.quadraticCurveTo(0.044, 0.09, 0, 0.092);
+  rainPodShape.quadraticCurveTo(-0.044, 0.09, -0.044, 0);
+  rainPodShape.quadraticCurveTo(-0.048, -0.088, -0.042, -0.088);
+  const rainLightHousingGeo = new THREE.ExtrudeGeometry(rainPodShape, {
+    depth: 0.075,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+    curveSegments: 12,
+  });
+  rainLightHousingGeo.center();
+  rainLightHousingGeo.computeVertexNormals();
+
+  const rainLightGeo = new THREE.CapsuleGeometry(0.022, 0.11, 4, 8);
+  rainLightGeo.scale(1.0, 1.0, 0.65);
   ownedGeometries.push(
     diffuserTopGeo,
     exhaustGeo,
@@ -2199,8 +2479,40 @@ export function createF1Car(
   // 9. 18-INCH LOW-PROFILE WHEELS, 10-SPOKE FORGED RIMS, BRAKE DUCTS & CARBON AERO BROWS
   // =========================================================================
   const wheelMeshes: THREE.Object3D[] = [];
-  const caliperGeo = new THREE.BoxGeometry(0.082, 0.145, 0.092);
-  const brakeDuctScoopGeo = new THREE.BoxGeometry(0.075, 0.165, 0.16);
+  // Sculpted curved Brembo-style multi-piston caliper & curved carbon brake duct scoop
+  const caliperShape = new THREE.Shape();
+  caliperShape.absarc(0, 0, 0.182, -0.45, 0.45, false);
+  caliperShape.absarc(0, 0, 0.125, 0.45, -0.45, true);
+  caliperShape.closePath();
+  const caliperGeo = new THREE.ExtrudeGeometry(caliperShape, {
+    depth: 0.068,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 12,
+  });
+  caliperGeo.rotateY(Math.PI / 2);
+  caliperGeo.center();
+  caliperGeo.computeVertexNormals();
+
+  const ductShape = new THREE.Shape();
+  ductShape.moveTo(-0.075, -0.075);
+  ductShape.quadraticCurveTo(0.065, -0.065, 0.078, 0.015);
+  ductShape.quadraticCurveTo(0.055, 0.082, -0.062, 0.072);
+  ductShape.quadraticCurveTo(-0.085, 0.0, -0.075, -0.075);
+  const brakeDuctScoopGeo = new THREE.ExtrudeGeometry(ductShape, {
+    depth: 0.062,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+    curveSegments: 12,
+  });
+  brakeDuctScoopGeo.rotateY(Math.PI / 2);
+  brakeDuctScoopGeo.center();
+  brakeDuctScoopGeo.computeVertexNormals();
+
   const brakeCakeTinGeo = new THREE.CylinderGeometry(0.205, 0.205, 0.032, 20);
   brakeCakeTinGeo.rotateZ(Math.PI / 2);
   ownedGeometries.push(caliperGeo, brakeDuctScoopGeo, brakeCakeTinGeo);
@@ -2575,6 +2887,13 @@ export function createF1Car(
     driverHelmetGroup.visible = visible;
   };
 
+  // Onboard T-Cam mode hides the overhead T-Cam pod so ZERO yellow rectangle blocks the camera,
+  // while keeping the glossy rounded 3D driver helmet visible at the bottom-center!
+  const setOnboardCameraView = (isOnboard: boolean) => {
+    tcamPodGroup.visible = !isOnboard;
+    driverHelmetGroup.visible = true;
+  };
+
   const setLivery = (nextLivery: TeamLivery) => {
     const nextTex = createCarLiveryTexture(nextLivery, textures.maxAniso);
     const oldTex = currentLiveryTex;
@@ -2589,10 +2908,29 @@ export function createF1Car(
     applyPaintFinish(paintMat, nextLivery.finish, isPlayerCar);
     oldTex.dispose();
 
+    const nextHelmetTex = createHelmetTexture(nextLivery, textures.maxAniso);
+    const oldHelmetTex = currentHelmetTex;
+    currentHelmetTex = nextHelmetTex;
+    const oldHIdx = ownedTextures.indexOf(oldHelmetTex);
+    if (oldHIdx >= 0) ownedTextures[oldHIdx] = nextHelmetTex;
+    else ownedTextures.push(nextHelmetTex);
+    helmetMat.map = nextHelmetTex;
+    helmetMat.needsUpdate = true;
+    oldHelmetTex.dispose();
+
+    const nextHaloTex = createHaloDecalTexture(nextLivery, textures.maxAniso);
+    const oldHaloTex = currentHaloTex;
+    currentHaloTex = nextHaloTex;
+    const oldHaloIdx = ownedTextures.indexOf(oldHaloTex);
+    if (oldHaloIdx >= 0) ownedTextures[oldHaloIdx] = nextHaloTex;
+    else ownedTextures.push(nextHaloTex);
+    haloCarbonMat.map = nextHaloTex;
+    haloCarbonMat.needsUpdate = true;
+    oldHaloTex.dispose();
+
     solidPaintMat.color.setHex(nextLivery.primary);
     applyPaintFinish(solidPaintMat, nextLivery.finish, isPlayerCar);
     accentMat.color.setHex(nextLivery.accent);
-    helmetMat.color.setHex(nextLivery.helmet);
     suitMat.color.setHex(nextLivery.suitColor ?? nextLivery.primary);
     gloveMat.color.setHex(nextLivery.gloveColor ?? 0x14171f);
     gloveAccentMat.color.setHex(nextLivery.gloveAccent ?? nextLivery.accent);
@@ -2650,6 +2988,7 @@ export function createF1Car(
     setExhaustHeat,
     setSteeringAnimation,
     setDriverHelmetVisible,
+    setOnboardCameraView,
     setLivery,
     updateWheelDisplay,
     setPitAnimation,

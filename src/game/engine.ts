@@ -816,7 +816,7 @@ export class F1GameEngine {
 
     if (isShowroom) {
       this.applyShowroomLightingOverride();
-      this.playerCar?.rig.setDriverHelmetVisible(true);
+      this.playerCar?.rig.setOnboardCameraView(false);
     } else {
       this.scene.background = null;
       const cfg = this.weatherConfig;
@@ -1254,8 +1254,8 @@ export class F1GameEngine {
 
   public toggleCameraMode(): CameraMode {
     this.cameraMode = this.cameraMode === 'chase' ? 'tcam' : 'chase';
-    this.playerCar?.rig.setDriverHelmetVisible(
-      this.phase === 'menu' || this.cameraMode !== 'tcam'
+    this.playerCar?.rig.setOnboardCameraView(
+      this.phase !== 'menu' && this.cameraMode === 'tcam'
     );
     this.emitTelemetry();
     return this.cameraMode;
@@ -1492,8 +1492,8 @@ export class F1GameEngine {
       const revWave = 0.45 + 0.12 * Math.sin(this.elapsedTime * 11);
       this.playerCar.rig.updateWheelDisplay(1, 0, revWave, Math.round(this.playerCar.drsCharge * 100), false);
       this.playerCar.rig.setSteeringAnimation(0, 0, 0);
-      this.playerCar.rig.setDriverHelmetVisible(
-        this.cameraMode !== 'tcam' || (this.gridSweepActive && this.gridSweepTimer < this.gridSweepDuration * 0.72)
+      this.playerCar.rig.setOnboardCameraView(
+        this.cameraMode === 'tcam' && !(this.gridSweepActive && this.gridSweepTimer < this.gridSweepDuration * 0.72)
       );
       this.audio.update(dt, 0, revWave, 1, 0.55, 0, false, false, true, false, false, false);
     } else if (this.phase === 'racing' || this.phase === 'finished') {
@@ -1651,7 +1651,7 @@ export class F1GameEngine {
       p.rig.frontLeftSteer.rotation.y = 0.08;
       p.rig.frontRightSteer.rotation.y = 0.08;
       p.rig.setSteeringAnimation(0, 0, 0);
-      p.rig.setDriverHelmetVisible(true);
+      p.rig.setOnboardCameraView(false);
       p.rig.setExhaustHeat(0, this.elapsedTime);
       p.rig.brakeLightMat.emissiveIntensity = 1.6 + Math.sin(this.elapsedTime * 3.5) * 0.6;
       p.rig.updateWheelDisplay(0, 0, 0.18, 100, false);
@@ -2577,10 +2577,10 @@ export class F1GameEngine {
       car.isPlayer ? this.shiftPulse : 0
     );
     if (car.isPlayer) {
-      rig.setDriverHelmetVisible(
-        this.phase === 'menu' ||
-          this.cameraMode !== 'tcam' ||
-          (this.gridSweepActive && this.gridSweepTimer < this.gridSweepDuration * 0.72)
+      rig.setOnboardCameraView(
+        this.phase !== 'menu' &&
+          this.cameraMode === 'tcam' &&
+          !(this.gridSweepActive && this.gridSweepTimer < this.gridSweepDuration * 0.72)
       );
     }
 
@@ -2911,12 +2911,12 @@ export class F1GameEngine {
         const forwardSurge = this.camPitchOffset * 0.08;
 
         _camTargetPos.set(
-          p.pos.x - fx * (0.68 - forwardSurge) + rx * gForceLeanX,
-          p.pos.y + 1.36 + vibY - this.camPitchOffset * 0.035,
-          p.pos.z - fz * (0.68 - forwardSurge) + rz * gForceLeanX
+          p.pos.x - fx * (0.62 - forwardSurge) + rx * gForceLeanX,
+          p.pos.y + 1.35 + vibY - this.camPitchOffset * 0.035,
+          p.pos.z - fz * (0.62 - forwardSurge) + rz * gForceLeanX
         );
         const tcamLookDist = 18.0;
-        const tcamDrop = tcamLookDist * Math.tan(THREE.MathUtils.degToRad(12.8));
+        const tcamDrop = tcamLookDist * Math.tan(THREE.MathUtils.degToRad(13.5));
         _camTargetLook.set(
           _camTargetPos.x + fx * tcamLookDist + rx * lookShift,
           _camTargetPos.y - tcamDrop - p.bodyPitch * 1.4 - this.camPitchOffset * 0.78 + vibY * 0.35,
@@ -2924,7 +2924,7 @@ export class F1GameEngine {
         );
 
         const isLandscape = this.camera.aspect >= 1.0;
-        const baseTcamFov = isLandscape ? 72 : 76 + (1 - this.camera.aspect) * 10;
+        const baseTcamFov = isLandscape ? 70 : 74 + (1 - this.camera.aspect) * 10;
         targetFov = baseTcamFov + speedNorm * 3.0 + (p.drsActive ? 1.0 : 0);
         this.camRoll = THREE.MathUtils.damp(
           this.camRoll,

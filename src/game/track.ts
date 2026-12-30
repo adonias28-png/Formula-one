@@ -173,8 +173,12 @@ function buildAsphaltRibbonGeometry(
   const positions = new Float32Array((n + 1) * cols * 3);
   const normals = new Float32Array((n + 1) * cols * 3);
   const uvs = new Float32Array((n + 1) * cols * 2);
+  const roadAcross = new Float32Array((n + 1) * cols);
   const colors = new Float32Array((n + 1) * cols * 3);
   const indices: number[] = [];
+
+  // Tile U across track width at the exact same metric density as V along length (zero stretching!)
+  const uRepeatAcross = halfWidth * 2 * vRepeatPerMeter;
 
   for (let i = 0; i <= n; i++) {
     const idxSample = i % n;
@@ -200,8 +204,9 @@ function buildAsphaltRibbonGeometry(
       normals[vIdx * 3 + 1] = 1;
       normals[vIdx * 3 + 2] = 0;
 
-      uvs[vIdx * 2] = frac;
+      uvs[vIdx * 2] = frac * uRepeatAcross;
       uvs[vIdx * 2 + 1] = vCoord;
+      roadAcross[vIdx] = frac;
 
       let shade = 1.0;
       if (c > 0 && c < cols - 1) {
@@ -231,6 +236,7 @@ function buildAsphaltRibbonGeometry(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('aRoadAcross', new THREE.BufferAttribute(roadAcross, 1));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
@@ -615,19 +621,19 @@ export function createCircuitTrack(
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: textures.asphaltMap,
     normalMap: textures.asphaltNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(1.05, 1.05),
     roughnessMap: textures.asphaltRoughness,
-    roughness: 0.92,
+    roughness: 0.9,
     metalness: 0.0,
-    envMapIntensity: 0.24,
+    envMapIntensity: 0.26,
     vertexColors: true,
   });
 
   // Extend MeshStandardMaterial via onBeforeCompile to preserve full PBR lighting,
   // PCFSoftShadowMap, FogExp2, and PMREM reflections:
-  // - Wet asphalt diffuse shifts to readable dark wet slate (#1c2026) — NEVER white blotches
-  // - Organic irregular puddles act STRICTLY via roughness (0.26 puddles vs 0.58 damp tarmac)
-  // - envMapIntensity stays capped at 0.45 with soft warm-white overhead stadium floodlight streaks
+  // - Razor-sharp analytical FIA white track-limit lines + smooth continuous dark rubber racing grooves
+  // - Wet asphalt shifts cleanly from #232529 dry to #171a1f wet slate (never white blotches)
+  // - Organic puddles modulate roughness smoothly between 0.55 (damp) and 0.22 (wet sheen) — ZERO spotted holes
   asphaltMat.onBeforeCompile = (shader) => {
     shader.uniforms.uWetness = asphaltShaderUniforms.uWetness;
     shader.uniforms.uTime = asphaltShaderUniforms.uTime;
@@ -639,12 +645,15 @@ export function createCircuitTrack(
       .replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vAsphaltWorldPos;`
+        attribute float aRoadAcross;
+        varying vec3 vAsphaltWorldPos;
+        varying float vRoadAcross;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vAsphaltWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        vAsphaltWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vRoadAcross = aRoadAcross;`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -657,6 +666,7 @@ export function createCircuitTrack(
         uniform vec4 uRainLights[8];
         uniform vec4 uFloodlights[4];
         varying vec3 vAsphaltWorldPos;
+        varying float vRoadAcross;
 
         float puddleRipple(vec2 wp, float t) {
           vec2 cell = floor(wp * 0.72);
@@ -670,45 +680,60 @@ export function createCircuitTrack(
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+        // Smooth, continuous longitudinal dark rubber tire-mark grooves along dual racing wheel tracks
+        float gL1 = exp(-pow((vRoadAcross - 0.30) / 0.044, 2.0));
+        float gR1 = exp(-pow((vRoadAcross - 0.43) / 0.044, 2.0));
+        float gL2 = exp(-pow((vRoadAcross - 0.57) / 0.044, 2.0));
+        float gR2 = exp(-pow((vRoadAcross - 0.70) / 0.044, 2.0));
+        float centerLane = exp(-pow((vRoadAcross - 0.50) / 0.25, 2.0)) * 0.22;
+        float rubberGroove = clamp((gL1 + gR1 + gL2 + gR2) * 0.58 + centerLane, 0.0, 1.0);
+        diffuseColor.rgb *= (1.0 - rubberGroove * 0.34);
+
+        // Crisp continuous FIA white painted track-limit lines on left & right edges
+        float leftLine = smoothstep(0.011, 0.014, vRoadAcross) * (1.0 - smoothstep(0.028, 0.031, vRoadAcross));
+        float rightLine = smoothstep(0.969, 0.972, vRoadAcross) * (1.0 - smoothstep(0.986, 0.989, vRoadAcross));
+        float isPaintLine = clamp(leftLine + rightLine, 0.0, 1.0);
+        vec3 dryPaintCol = vec3(0.70, 0.73, 0.77);
+        diffuseColor.rgb = mix(diffuseColor.rgb, dryPaintCol, isPaintLine * 0.92);
+
         float vPuddleMask = 0.0;
         if (uWetness > 0.01) {
-          // Sample organic irregular puddles in world-space XZ at two rotated non-repeating scales (ZERO stripes)
-          vec2 wp1 = vAsphaltWorldPos.xz * 0.024;
+          // Broad, ultra-smooth organic puddles in world-space XZ (zero spotted/leopard-print holes)
+          vec2 wp1 = vAsphaltWorldPos.xz * 0.013;
           mat2 rotP = mat2(0.819, -0.574, 0.574, 0.819);
-          vec2 wp2 = (rotP * vAsphaltWorldPos.xz) * 0.061 + vec2(0.37, 0.71);
+          vec2 wp2 = (rotP * vAsphaltWorldPos.xz) * 0.029 + vec2(0.37, 0.71);
           float pBase = texture2D(uPuddleMap, wp1).r;
           float pDetail = texture2D(uPuddleMap, wp2).r;
-          float organicField = pBase * 0.68 + pDetail * 0.32;
-          vPuddleMask = smoothstep(0.38, 0.72, organicField) * uWetness;
+          float organicField = pBase * 0.72 + pDetail * 0.28;
+          vPuddleMask = smoothstep(0.24, 0.80, organicField) * uWetness;
 
-          // Dark wet slate (#1c2026 in sRGB / ~0.013-0.022 linear) so braking zones & edges read clearly
-          vec3 darkWetSlate = vec3(0.0135, 0.0168, 0.0225);
-          // Preserve crisp painted white FIA track-limit lines
-          float lineLuma = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-          float isPaintLine = smoothstep(0.28, 0.52, lineLuma);
-          vec3 wetTarmacCol = mix(diffuseColor.rgb * 0.56, darkWetSlate, 0.50 + 0.18 * vPuddleMask);
-          vec3 wetPaintCol = diffuseColor.rgb * 0.78;
+          // Rich dark wet charcoal #171a1f (~0.0095, 0.0115, 0.0155 linear) with crisp preserved edges
+          vec3 darkWetCharcoal = vec3(0.0098, 0.0120, 0.0162);
+          vec3 wetTarmacCol = mix(diffuseColor.rgb * 0.58, darkWetCharcoal, 0.54 + 0.16 * vPuddleMask);
+          vec3 wetPaintCol = diffuseColor.rgb * 0.80;
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(wetTarmacCol, wetPaintCol, isPaintLine), uWetness);
         }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
+        // Slightly smoother sheen along rubbered racing grooves even on dry tarmac
+        roughnessFactor = max(0.68, roughnessFactor - rubberGroove * 0.11);
         if (uWetness > 0.01) {
-          // Balanced wet asphalt roughness: damp tarmac (0.58) vs smooth puddles (0.26) — readable streaks, zero glare
-          float dampRough = mix(roughnessFactor, 0.58, uWetness);
-          roughnessFactor = mix(dampRough, 0.26, vPuddleMask);
+          // Smooth organic wet tarmac roughness transition: 0.55 (damp) <-> 0.22 (wet sheen), zero harsh spots
+          float dampRough = mix(roughnessFactor, 0.55, uWetness);
+          roughnessFactor = mix(dampRough, 0.22, vPuddleMask);
         }`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         if (uWetness > 0.01 && vPuddleMask > 0.02) {
-          // Flatten aggregate micro-bump inside standing water & add subtle animated rain ripples
+          // Gently soften stone micro-bump inside standing water & add subtle animated rain ripples
           vec3 flatN = normalize(vNormal);
-          float rip = puddleRipple(vAsphaltWorldPos.xz, uTime) * 0.042 * vPuddleMask;
+          float rip = puddleRipple(vAsphaltWorldPos.xz, uTime) * 0.036 * vPuddleMask;
           vec3 puddleN = normalize(flatN + vec3(rip, 0.0, -rip));
-          normal = normalize(mix(normal, puddleN, vPuddleMask * 0.8));
+          normal = normalize(mix(normal, puddleN, vPuddleMask * 0.68));
         }`
       )
       .replace(
@@ -726,12 +751,10 @@ export function createCircuitTrack(
           vec2 fd = vAsphaltWorldPos.xz - fl.xz;
           float fDistSq = dot(fd, fd);
           if (fDistSq < 1800.0) {
-            // Soft warm road illumination pool directly below the overhanging stadium LED head
             float pool = exp(-fDistSq * 0.0024);
-            floodDiffAccum += vec3(1.0, 0.94, 0.82) * pool * fl.w * 0.045;
+            floodDiffAccum += vec3(1.0, 0.94, 0.82) * pool * fl.w * 0.048;
 
             if (uWetness > 0.01) {
-              // Subtle elongated wet reflection streak aligned toward the camera (no whiteout glare)
               float fProj = dot(fd, viewXZ);
               float fAlong = abs(fProj);
               float fAcross = length(fd - viewXZ * fProj);
@@ -744,7 +767,6 @@ export function createCircuitTrack(
         if (uWetness > 0.01) {
           reflectedLight.directSpecular += min(floodSpecAccum, vec3(0.32)) * uWetness * (0.14 + 0.24 * vPuddleMask);
 
-          // Subtle red wet-road specular reflection behind rival & player flashing FIA rear rain lights
           vec3 tailAccum = vec3(0.0);
           for (int i = 0; i < 8; i++) {
             vec4 lp = uRainLights[i];
@@ -764,10 +786,11 @@ export function createCircuitTrack(
       );
   };
 
+  // High-frequency metric micro-grain tiling (0.34 tiles/meter -> ~2.94m x 2.94m per 1024px tile!)
   const asphaltGeo = buildAsphaltRibbonGeometry(
     samples,
     trackHalfWidth,
-    0.055,
+    0.34,
     totalLength
   );
   const asphaltMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
@@ -946,6 +969,12 @@ export function createCircuitTrack(
   const apronMidX = (apronInnerX + apronOuterX) * 0.5;
   const apronGeo = new THREE.PlaneGeometry(apronWidth, 250);
   apronGeo.rotateX(-Math.PI / 2);
+  // Tile pit apron UVs at the exact same fine micro-aggregate scale as main tarmac
+  const apronUv = apronGeo.attributes.uv;
+  for (let i = 0; i < apronUv.count; i++) {
+    apronUv.setXY(i, apronUv.getX(i) * apronWidth * 0.34, apronUv.getY(i) * 250 * 0.34);
+  }
+  apronUv.needsUpdate = true;
   const apronMesh = new THREE.Mesh(apronGeo, pitApronMat);
   apronMesh.position.set(apronMidX, -0.008, -1);
   apronMesh.receiveShadow = true;
