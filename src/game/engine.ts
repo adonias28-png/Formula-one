@@ -267,6 +267,8 @@ export class F1GameEngine {
   private hdriRequestSeq = 0;
   private activeRealTrack: Real3DTrackInstance | null = null;
   private realTrackLoadSeq = 0;
+  private realTrackLoadingId: CircuitId | null = null;
+  private pendingStartAfterTrackLoad = false;
   private realTrackLapArmed = false;
   private realTrackMaxDist = 0;
   private sky: VolumetricSkyRig;
@@ -660,6 +662,9 @@ export class F1GameEngine {
 
     this.notifyGpuProfile();
     this.emitTelemetry();
+    if (isReal3DTrackId(this.settings.circuitId)) {
+      this.beginLoadRealTrack(this.settings.circuitId, false);
+    }
     this.lastNow = performance.now();
     this.tick();
   }
@@ -1396,12 +1401,80 @@ export class F1GameEngine {
   // =========================================================================
   // PUBLIC CONTROLS & LIFECYCLE API
   // =========================================================================
+  private beginLoadRealTrack(circuitId: CircuitId, startWhenReady: boolean) {
+    if (startWhenReady) {
+      this.pendingStartAfterTrackLoad = true;
+    }
+    if (this.activeRealTrack && this.activeRealTrack.config.id === circuitId) {
+      if (this.pendingStartAfterTrackLoad) {
+        this.pendingStartAfterTrackLoad = false;
+        this.startRace(true);
+      }
+      return;
+    }
+    if (this.realTrackLoadingId === circuitId) {
+      return;
+    }
+
+    const reqSeq = ++this.realTrackLoadSeq;
+    this.realTrackLoadingId = circuitId;
+
+    void loadReal3DTrack(circuitId)
+      .then((loaded) => {
+        if (this.disposed || reqSeq !== this.realTrackLoadSeq) return;
+        this.realTrackLoadingId = null;
+
+        if (!loaded) {
+          const shouldStart = this.pendingStartAfterTrackLoad;
+          this.pendingStartAfterTrackLoad = false;
+          if (shouldStart) {
+            this.triggerRadio('PISTA 3D INDISPONÍVEL · INICIANDO PISTA PADRÃO', 'warn', true);
+            this.startRace(true);
+          }
+          return;
+        }
+
+        if (this.activeRealTrack) {
+          this.activeRealTrack.dispose();
+        }
+        this.activeRealTrack = loaded;
+        loaded.setWetness(this.weatherConfig.wetness);
+        loaded.group.visible = !this.showroomModeActive;
+        this.scene.add(loaded.group);
+        this.resetGridPositions();
+
+        const shouldStart = this.pendingStartAfterTrackLoad;
+        this.pendingStartAfterTrackLoad = false;
+        if (shouldStart) {
+          this.startRace(true);
+        } else if (this.phase !== 'menu') {
+          this.syncShowroomSceneMode(false);
+        }
+        this.triggerRadio(`${loaded.config.label.toUpperCase()} CARREGADA · 3D REAL!`, 'purple', true);
+        this.emitTelemetry();
+      })
+      .catch(() => {
+        if (this.disposed || reqSeq !== this.realTrackLoadSeq) return;
+        this.realTrackLoadingId = null;
+        const shouldStart = this.pendingStartAfterTrackLoad;
+        this.pendingStartAfterTrackLoad = false;
+        if (shouldStart) {
+          this.startRace(true);
+        }
+      });
+  }
+
   public setCircuit(circuitId: CircuitId) {
     if (this.settings.circuitId === circuitId && this.track.circuit.id === circuitId) {
+      if (isReal3DTrackId(circuitId) && !this.activeRealTrack) {
+        this.beginLoadRealTrack(circuitId, false);
+      }
       return;
     }
     this.settings.circuitId = circuitId;
-    const reqSeq = ++this.realTrackLoadSeq;
+    this.pendingStartAfterTrackLoad = false;
+    this.realTrackLoadingId = null;
+    this.realTrackLoadSeq++;
 
     // Unmount any previous real 3D GLB track
     if (this.activeRealTrack) {
@@ -1411,19 +1484,7 @@ export class F1GameEngine {
 
     if (isReal3DTrackId(circuitId)) {
       this.track.circuit = getCircuitById(circuitId);
-      void loadReal3DTrack(circuitId).then((loaded) => {
-        if (this.disposed || reqSeq !== this.realTrackLoadSeq || !loaded) return;
-        this.activeRealTrack = loaded;
-        loaded.setWetness(this.weatherConfig.wetness);
-        loaded.group.visible = !this.showroomModeActive;
-        this.scene.add(loaded.group);
-        this.resetGridPositions();
-        if (this.phase !== 'menu') {
-          this.syncShowroomSceneMode(false);
-        }
-        this.triggerRadio(`${loaded.config.label.toUpperCase()} CARREGADA · 3D REAL!`, 'purple', true);
-        this.emitTelemetry();
-      });
+      this.beginLoadRealTrack(circuitId, false);
       this.emitTelemetry();
       return;
     }
@@ -1501,22 +1562,15 @@ export class F1GameEngine {
     this.emitTelemetry();
   }
 
-  public startRace() {
+  public startRace(skipRealTrackCheck = false) {
     this.audio.initAndUnlock();
     const comingFromShowroom = this.phase === 'menu';
     const prevShowroomPos = this.camPos.clone();
     const prevShowroomLook = this.camLook.clone();
     const prevShowroomFov = this.camFov;
 
-    if (isReal3DTrackId(this.settings.circuitId) && !this.activeRealTrack) {
-      const reqSeq = ++this.realTrackLoadSeq;
-      void loadReal3DTrack(this.settings.circuitId).then((loaded) => {
-        if (this.disposed || reqSeq !== this.realTrackLoadSeq || !loaded) return;
-        this.activeRealTrack = loaded;
-        loaded.setWetness(this.weatherConfig.wetness);
-        this.scene.add(loaded.group);
-        this.startRace();
-      });
+    if (!skipRealTrackCheck && isReal3DTrackId(this.settings.circuitId) && !this.activeRealTrack) {
+      this.beginLoadRealTrack(this.settings.circuitId, true);
       return;
     }
 

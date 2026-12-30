@@ -111,21 +111,37 @@ export async function loadGlbWithProgress(
   label?: string,
   showGlobalProgress = false
 ): Promise<THREE.Group | null> {
+  const dispLabel = label || url.split('/').pop() || 'Modelo 3D';
   const existing = glbCache.get(url);
   if (existing) {
+    if (showGlobalProgress) {
+      emitProgress(dispLabel, 0, 0, true);
+    }
     const master = await existing;
-    return master ? master.clone(true) : null;
+    if (showGlobalProgress) {
+      emitProgress(dispLabel, 1, 1, false);
+    }
+    if (!master) {
+      glbCache.delete(url);
+      return null;
+    }
+    return master.clone(true);
   }
 
   const promise = (async () => {
     try {
       const head = await fetch(url, { method: 'HEAD' });
-      if (!head.ok) return null;
+      if (!head.ok) {
+        glbCache.delete(url);
+        return null;
+      }
       const contentType = head.headers.get('content-type') || '';
-      if (contentType.includes('text/html')) return null;
+      if (contentType.includes('text/html')) {
+        glbCache.delete(url);
+        return null;
+      }
 
       const totalHeader = parseInt(head.headers.get('content-length') || '0', 10);
-      const dispLabel = label || url.split('/').pop() || 'Modelo 3D';
 
       if (showGlobalProgress) {
         emitProgress(dispLabel, 0, totalHeader, true);
@@ -149,6 +165,7 @@ export async function loadGlbWithProgress(
       }
       return gltf.scene;
     } catch {
+      glbCache.delete(url);
       if (showGlobalProgress) {
         emitProgress('', 0, 0, false);
       }
