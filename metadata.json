@@ -1,0 +1,6 @@
+{
+  "name": "Apex GP — 3D Formula 1",
+  "description": "Mobile-first 3D Formula 1 racing game with procedural PBR graphics, volumetric clouds, planar asphalt reflections, AI opponents, and synthesized F1 engine audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
