@@ -13,6 +13,8 @@ export interface TrackSample {
   tangent: THREE.Vector3;
   right: THREE.Vector3;
   curvature: number;
+  slopeAngle: number; // rad, + uphill, - downhill
+  verticalCurvature: number; // d(slope)/ds, + compression valley, - crest
   isDrsZone: boolean;
   isPitOpenZone: boolean; // Main straight segment where pitSide wall/curb opens into pit lane
 }
@@ -22,9 +24,12 @@ export interface TrackProjection {
   distanceAlong: number;
   lateralOffset: number; // + = s.right (+X on main straight), - = -s.right (-X)
   point: THREE.Vector3;
+  interpolatedY: number;
   tangent: THREE.Vector3;
   right: THREE.Vector3;
   curvature: number;
+  slopeAngle: number;
+  verticalCurvature: number;
   isDrsZone: boolean;
   isPitOpenZone: boolean;
   sampleIndex: number;
@@ -75,6 +80,8 @@ export interface CircuitTrack {
     floodlightPositions?: THREE.Vector4[]
   ) => void;
   getTargetSpeedAtSample: (sampleIndex: number) => number;
+  addSkidmark: (x: number, y: number, z: number, yaw: number, alpha: number) => void;
+  resetSkidmarks: () => void;
   minimapPath: MinimapPoint[];
   minimapPitPath: MinimapPoint[];
   minimapStart: MinimapPoint;
@@ -392,13 +399,24 @@ export function createCircuitTrack(
       tangent,
       right,
       curvature: 0,
+      slopeAngle: 0,
+      verticalCurvature: 0,
       isDrsZone: false,
       isPitOpenZone: isSampleInPitOpenZone(point),
     });
   }
 
-  // Compute signed curvature + circuit-specific DRS zones
+  // Compute signed curvature, 3D slope gradient + circuit-specific DRS zones
+  const rawSlopes = new Float32Array(SAMPLE_COUNT);
   for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const prev1 = samples[(i - 1 + SAMPLE_COUNT) % SAMPLE_COUNT];
+    const next1 = samples[(i + 1) % SAMPLE_COUNT];
+    const dx = next1.point.x - prev1.point.x;
+    const dz = next1.point.z - prev1.point.z;
+    const horizDist = Math.max(0.1, Math.hypot(dx, dz));
+    const dy = next1.point.y - prev1.point.y;
+    rawSlopes[i] = THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -0.32, 0.32);
+
     const prev = samples[(i - 2 + SAMPLE_COUNT) % SAMPLE_COUNT];
     const next = samples[(i + 2) % SAMPLE_COUNT];
     const crossY =
@@ -408,6 +426,21 @@ export function createCircuitTrack(
 
     const t = samples[i].t;
     samples[i].isDrsZone = circuit.drsZones.some(([a, b]) => t >= a && t <= b);
+  }
+
+  // Smooth slope angle (moving average radius 2) and compute vertical curvature d(slope)/ds
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    let sum = 0;
+    for (let k = -2; k <= 2; k++) {
+      sum += rawSlopes[(i + k + SAMPLE_COUNT) % SAMPLE_COUNT];
+    }
+    samples[i].slopeAngle = sum / 5;
+  }
+  const slopeDs = (4 / SAMPLE_COUNT) * totalLength;
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const prev = samples[(i - 2 + SAMPLE_COUNT) % SAMPLE_COUNT];
+    const next = samples[(i + 2) % SAMPLE_COUNT];
+    samples[i].verticalCurvature = (next.slopeAngle - prev.slopeAngle) / Math.max(0.5, slopeDs);
   }
 
   // Pit Lane World Layout (generously wide, zero clipping at entry/exit)
@@ -564,9 +597,9 @@ export function createCircuitTrack(
   const curbMat = new THREE.MeshStandardMaterial({
     map: customCurbTex,
     normalMap: textures.curbNormal,
-    normalScale: new THREE.Vector2(1.0, 1.0),
-    roughness: 0.88,
-    metalness: 0.0,
+    normalScale: new THREE.Vector2(1.65, 1.65),
+    roughness: 0.72,
+    metalness: 0.02,
     envMapIntensity: 0.12,
   });
   const leftCurbGeo = buildRibbonGeometry(
@@ -689,6 +722,12 @@ export function createCircuitTrack(
         float rubberGroove = clamp((gL1 + gR1 + gL2 + gR2) * 0.58 + centerLane, 0.0, 1.0);
         diffuseColor.rgb *= (1.0 - rubberGroove * 0.34);
 
+        // Off-line rubber marbles & dust specks near track edges
+        float marblesBand = smoothstep(0.14, 0.04, vRoadAcross) + smoothstep(0.86, 0.96, vRoadAcross);
+        float marbleHash = fract(sin(dot(floor(vAsphaltWorldPos.xz * 7.5), vec2(127.1, 311.7))) * 43758.5453);
+        float isMarble = step(0.84, marbleHash) * clamp(marblesBand, 0.0, 1.0);
+        diffuseColor.rgb *= (1.0 - marblesBand * 0.09 - isMarble * 0.22);
+
         // Crisp continuous FIA white painted track-limit lines on left & right edges
         float leftLine = smoothstep(0.011, 0.014, vRoadAcross) * (1.0 - smoothstep(0.028, 0.031, vRoadAcross));
         float rightLine = smoothstep(0.969, 0.972, vRoadAcross) * (1.0 - smoothstep(0.986, 0.989, vRoadAcross));
@@ -707,10 +746,12 @@ export function createCircuitTrack(
           float organicField = pBase * 0.72 + pDetail * 0.28;
           vPuddleMask = smoothstep(0.24, 0.80, organicField) * uWetness;
 
-          // Rich dark wet charcoal #171a1f (~0.0095, 0.0115, 0.0155 linear) with crisp preserved edges
-          vec3 darkWetCharcoal = vec3(0.0098, 0.0120, 0.0162);
-          vec3 wetTarmacCol = mix(diffuseColor.rgb * 0.58, darkWetCharcoal, 0.54 + 0.16 * vPuddleMask);
-          vec3 wetPaintCol = diffuseColor.rgb * 0.80;
+          // Balanced wet slate-charcoal asphalt (rich dark contrast with gleaming puddles — NEVER pure black or chalky white!)
+          vec3 wetBaseCol = vec3(0.032, 0.038, 0.047);
+          vec3 puddleDarkCol = vec3(0.016, 0.021, 0.028);
+          vec3 wetTarmacCol = mix(diffuseColor.rgb * 0.52, wetBaseCol, 0.48);
+          wetTarmacCol = mix(wetTarmacCol, puddleDarkCol, vPuddleMask * 0.58);
+          vec3 wetPaintCol = diffuseColor.rgb * 0.86;
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(wetTarmacCol, wetPaintCol, isPaintLine), uWetness);
         }`
       )
@@ -720,9 +761,9 @@ export function createCircuitTrack(
         // Slightly smoother sheen along rubbered racing grooves even on dry tarmac
         roughnessFactor = max(0.68, roughnessFactor - rubberGroove * 0.11);
         if (uWetness > 0.01) {
-          // Smooth organic wet tarmac roughness transition: 0.55 (damp) <-> 0.22 (wet sheen), zero harsh spots
-          float dampRough = mix(roughnessFactor, 0.55, uWetness);
-          roughnessFactor = mix(dampRough, 0.22, vPuddleMask);
+          // Damp asphalt (0.42) vs gleaming mirror-like standing puddles (0.08) for crisp F1 24 rain reflections
+          float dampRough = mix(roughnessFactor, 0.42, uWetness);
+          roughnessFactor = mix(dampRough, 0.08, vPuddleMask);
         }`
       )
       .replace(
@@ -764,6 +805,9 @@ export function createCircuitTrack(
           }
         }
         reflectedLight.directDiffuse += floodDiffAccum;
+        // Balanced grazing-angle Fresnel wet tarmac sheen reflecting overcast silver sky (crisp & glossy, never white!)
+        float fresnelGrazing = pow(1.0 - max(dot(normal, viewDirW), 0.0), 4.2);
+        reflectedLight.indirectSpecular += vec3(0.044, 0.054, 0.068) * fresnelGrazing * (0.28 + 0.72 * uWetness) * (0.55 + 0.45 * vPuddleMask);
         if (uWetness > 0.01) {
           reflectedLight.directSpecular += min(floodSpecAccum, vec3(0.32)) * uWetness * (0.14 + 0.24 * vPuddleMask);
 
@@ -819,7 +863,9 @@ export function createCircuitTrack(
     for (let i = 0; i <= num; i++) {
       const s = samples[i % num];
       const dist = (i / num) * totalLength;
-      const u = dist * uPerMeter;
+      // Right-hand rule along +Z puts +X (faceInwardSign < 0) on the LEFT of screen & -X (faceInwardSign > 0) on the RIGHT!
+      // Flip U on faceInwardSign > 0 so sponsor logos read cleanly left-to-right on BOTH walls!
+      const u = (faceInwardSign < 0 ? dist : totalLength - dist) * uPerMeter;
       const wx = s.point.x + s.right.x * lateralOffset;
       const wz = s.point.z + s.right.z * lateralOffset;
       const nx = s.right.x * faceInwardSign;
@@ -1341,7 +1387,7 @@ export function createCircuitTrack(
     let bestDistSq = Infinity;
 
     if (hintIndex !== undefined && hintIndex >= 0 && hintIndex < SAMPLE_COUNT) {
-      const windowRadius = 28;
+      const windowRadius = 48;
       for (let offset = -windowRadius; offset <= windowRadius; offset++) {
         const idx = (hintIndex + offset + SAMPLE_COUNT) % SAMPLE_COUNT;
         const p = samples[idx].point;
@@ -1355,7 +1401,7 @@ export function createCircuitTrack(
       }
     }
 
-    if (bestDistSq > 1100) {
+    if (hintIndex === undefined || bestDistSq > 6400) {
       for (let i = 0; i < SAMPLE_COUNT; i++) {
         const p = samples[i].point;
         const dx = pos.x - p.x;
@@ -1376,14 +1422,19 @@ export function createCircuitTrack(
     let distAlong = (bestIdx / SAMPLE_COUNT) * totalLength + alongDelta;
     distAlong = ((distAlong % totalLength) + totalLength) % totalLength;
 
+    const interpolatedY = s.point.y + Math.tan(s.slopeAngle) * alongDelta;
+
     return {
       t: distAlong / totalLength,
       distanceAlong: distAlong,
       lateralOffset,
       point: s.point,
+      interpolatedY,
       tangent: s.tangent,
       right: s.right,
       curvature: s.curvature,
+      slopeAngle: s.slopeAngle,
+      verticalCurvature: s.verticalCurvature,
       isDrsZone: s.isDrsZone,
       isPitOpenZone: s.isPitOpenZone,
       sampleIndex: bestIdx,
@@ -1933,6 +1984,49 @@ export function createCircuitTrack(
     }
   };
 
+  // Persistent Zero-GC Skidmarks ring-buffer (240 decals) for heavy lockups & wheelspin
+  const SKID_MAX = 240;
+  const skidGeo = new THREE.PlaneGeometry(0.32, 1.45);
+  skidGeo.rotateX(-Math.PI / 2);
+  const skidMat = new THREE.MeshBasicMaterial({
+    color: 0x090a0d,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_MAX);
+  skidMesh.frustumCulled = false;
+  skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const skidDummy = new THREE.Object3D();
+  let skidCursor = 0;
+  const resetSkidmarks = () => {
+    skidDummy.position.set(0, -999, 0);
+    skidDummy.scale.set(0, 0, 0);
+    skidDummy.updateMatrix();
+    for (let i = 0; i < SKID_MAX; i++) {
+      skidMesh.setMatrixAt(i, skidDummy.matrix);
+    }
+    skidMesh.instanceMatrix.needsUpdate = true;
+    skidCursor = 0;
+  };
+  resetSkidmarks();
+  group.add(skidMesh);
+  disposables.push(skidGeo, skidMat);
+
+  const addSkidmark = (x: number, y: number, z: number, yaw: number, alpha: number) => {
+    const s = Math.max(0.45, Math.min(1.15, alpha));
+    skidDummy.position.set(x, y + 0.022, z);
+    skidDummy.rotation.set(0, yaw, 0);
+    skidDummy.scale.set(0.85 + s * 0.25, 1, 0.75 + s * 0.55);
+    skidDummy.updateMatrix();
+    skidMesh.setMatrixAt(skidCursor, skidDummy.matrix);
+    skidMesh.instanceMatrix.needsUpdate = true;
+    skidCursor = (skidCursor + 1) % SKID_MAX;
+  };
+
   return {
     circuit,
     group,
@@ -1953,6 +2047,8 @@ export function createCircuitTrack(
     setRacingLineState,
     setWeather,
     getTargetSpeedAtSample,
+    addSkidmark,
+    resetSkidmarks,
     minimapPath,
     minimapPitPath,
     minimapStart,

@@ -83,6 +83,22 @@ const FilmicBroadcastShader = {
         col += texture2D(tDiffuse, clamp(uv - stepVec * 1.5, 0.001, 0.999)).rgb * 0.12;
       } else {
         col = texture2D(tDiffuse, uv).rgb;
+        // 1b. Adaptive Center Micro-Sharpening (crisp asphalt micro-grain, carbon weave & curbs)
+        vec2 px = vec2(1.0 / max(640.0, uAspect * 720.0), 1.0 / 720.0);
+        vec3 n = texture2D(tDiffuse, clamp(uv + vec2(0.0, px.y), 0.001, 0.999)).rgb;
+        vec3 s = texture2D(tDiffuse, clamp(uv - vec2(0.0, px.y), 0.001, 0.999)).rgb;
+        vec3 e = texture2D(tDiffuse, clamp(uv + vec2(px.x, 0.0), 0.001, 0.999)).rgb;
+        vec3 w = texture2D(tDiffuse, clamp(uv - vec2(px.x, 0.0), 0.001, 0.999)).rgb;
+        vec3 blurCross = (n + s + e + w) * 0.25;
+        float sharpAmt = 0.22 * (1.0 - smoothstep(0.35, 0.9, dist));
+        col = max(vec3(0.0), col + (col - blurCross) * sharpAmt);
+      }
+
+      // 1c. Subtle Selective HDR Specular Highlight Glow (only LEDs, rain light, brake glow & clearcoat sun glints)
+      float hdrLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      if (hdrLuma > 1.05) {
+        float glowBoost = min(0.26, (hdrLuma - 1.05) * 0.22);
+        col += col * glowBoost;
       }
 
       // 2. Discreet Solar Lens Warm Halo only when looking directly toward the sun

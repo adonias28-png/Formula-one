@@ -2021,6 +2021,40 @@ export class F1AudioEngine {
     }
   }
 
+  /** Authentic FIA Team Radio Chirp + Short Bandpass Static Burst */
+  public playRadioBeep(tone: 'info' | 'warn' | 'purple' = 'info'): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || !this.enabled) return;
+    const now = this.ctx.currentTime;
+    const baseFreq = tone === 'warn' ? 1480 : tone === 'purple' ? 2180 : 1950;
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(baseFreq, now);
+    osc.frequency.setValueAtTime(tone === 'purple' ? baseFreq * 1.18 : baseFreq * 0.94, now + 0.04);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(gain).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+
+    if (this.brightNoiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.brightNoiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2400;
+      bp.Q.value = 3.2;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now + 0.01);
+      ng.gain.linearRampToValueAtTime(0.035, now + 0.025);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      src.connect(bp).connect(ng).connect(this.masterGain);
+      src.start(now + 0.01, Math.random() * 0.9, 0.13);
+    }
+  }
+
   public dispose(): void {
     this.stopTestRev();
     this.stopRealF1ZoneSources();

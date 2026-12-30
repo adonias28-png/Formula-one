@@ -7,7 +7,12 @@ export interface GamepadPollResult {
   throttle: number; // 0..1 analog RT
   throttlePressed: boolean; // true when RT actively engaged (> 0.04)
   brake: number; // 0..1 analog LT or digital Square/X
-  drsPressed: boolean; // A / Cross (0) or R1 / RB (5)
+  drsPressed: boolean; // A / Cross (0) or R1 / RB (5) when auto
+  ersOvertakePressed: boolean; // B / Circle (1)
+  rbPressed: boolean; // raw RB/R1 (5) held state for auto DRS fallback
+  shiftUpJustPressed: boolean; // RB / R1 (5) rising edge
+  shiftDownJustPressed: boolean; // LB / L1 (4) rising edge
+  lookBackPressed: boolean; // R3 (11) or Select/Back (8)
   cameraJustPressed: boolean; // Y / Triangle (3) rising edge
   pauseJustPressed: boolean; // Start / Options (9) rising edge
 }
@@ -64,6 +69,8 @@ export class GamepadManager {
   // Rising-edge button trackers
   private prevCameraPressed = false;
   private prevPausePressed = false;
+  private prevShiftUpPressed = false;
+  private prevShiftDownPressed = false;
   private disposed = false;
 
   constructor(
@@ -136,6 +143,8 @@ export class GamepadManager {
     };
     this.prevCameraPressed = false;
     this.prevPausePressed = false;
+    this.prevShiftUpPressed = false;
+    this.prevShiftDownPressed = false;
     if (changed) {
       this.onStatusChange?.({ ...this.status }, 'connected');
     }
@@ -153,6 +162,8 @@ export class GamepadManager {
     };
     this.prevCameraPressed = false;
     this.prevPausePressed = false;
+    this.prevShiftUpPressed = false;
+    this.prevShiftDownPressed = false;
     if (wasConnected) {
       this.onStatusChange?.(
         { connected: false, name: prevStatus.name, id: prevStatus.id, index: null },
@@ -174,6 +185,11 @@ export class GamepadManager {
       throttlePressed: false,
       brake: 0,
       drsPressed: false,
+      ersOvertakePressed: false,
+      rbPressed: false,
+      shiftUpJustPressed: false,
+      shiftDownJustPressed: false,
+      lookBackPressed: false,
       cameraJustPressed: false,
       pauseJustPressed: false,
     };
@@ -255,8 +271,19 @@ export class GamepadManager {
     const squareBrake = isButtonPressed(gp, 2) ? 1 : 0;
     const brake = Math.max(ltValue > 0.04 ? Math.min(1, ltValue) : 0, squareBrake);
 
-    // 4. DRS / Boost: A / Cross (Button 0) OR R1 / RB (Button 5)
-    const drsPressed = isButtonPressed(gp, 0) || isButtonPressed(gp, 5);
+    // 4. DRS: A / Cross (Button 0). ERS Overtake: B / Circle (Button 1).
+    // Manual Shift Paddles: LB / L1 (Button 4) down, RB / R1 (Button 5) up (also usable for DRS in Auto mode).
+    const rbPressed = isButtonPressed(gp, 5);
+    const lbPressed = isButtonPressed(gp, 4);
+    const drsPressed = isButtonPressed(gp, 0);
+    const ersOvertakePressed = isButtonPressed(gp, 1);
+    const shiftUpJustPressed = rbPressed && !this.prevShiftUpPressed;
+    this.prevShiftUpPressed = rbPressed;
+    const shiftDownJustPressed = lbPressed && !this.prevShiftDownPressed;
+    this.prevShiftDownPressed = lbPressed;
+
+    // 4b. Look Back: R3 (Button 11) or Select/Back (Button 8)
+    const lookBackPressed = isButtonPressed(gp, 11) || isButtonPressed(gp, 8);
 
     // 5. Switch Camera: Y / Triangle (Button 3) — rising edge
     const cameraPressed = isButtonPressed(gp, 3);
@@ -273,6 +300,10 @@ export class GamepadManager {
       throttlePressed ||
       brake > 0.04 ||
       drsPressed ||
+      ersOvertakePressed ||
+      rbPressed ||
+      lbPressed ||
+      lookBackPressed ||
       cameraJustPressed ||
       pauseJustPressed;
 
@@ -284,6 +315,11 @@ export class GamepadManager {
       throttlePressed,
       brake,
       drsPressed,
+      ersOvertakePressed,
+      rbPressed,
+      shiftUpJustPressed,
+      shiftDownJustPressed,
+      lookBackPressed,
       cameraJustPressed,
       pauseJustPressed,
     };

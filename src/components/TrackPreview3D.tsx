@@ -60,6 +60,54 @@ export const CountryFlag: React.FC<CountryFlagProps> = ({
           <path d="M18,0 V24 M0,12 H36" stroke="#c8102e" strokeWidth="3.6" />
         </svg>
       );
+    case 'DE':
+      return (
+        <svg viewBox="0 0 36 24" className={className} aria-label="Alemanha">
+          <rect width="36" height="8" y="0" fill="#111827" />
+          <rect width="36" height="8" y="8" fill="#dc2626" />
+          <rect width="36" height="8" y="16" fill="#facc15" />
+        </svg>
+      );
+    case 'ES':
+      return (
+        <svg viewBox="0 0 36 24" className={className} aria-label="Espanha">
+          <rect width="36" height="6" y="0" fill="#c60b1e" />
+          <rect width="36" height="12" y="6" fill="#ffc400" />
+          <rect width="36" height="6" y="18" fill="#c60b1e" />
+        </svg>
+      );
+    case 'US':
+      return (
+        <svg viewBox="0 0 36 24" className={className} aria-label="EUA">
+          <rect width="36" height="24" fill="#b91c1c" />
+          <rect width="36" height="3.4" y="3.4" fill="#f8fafc" />
+          <rect width="36" height="3.4" y="10.2" fill="#f8fafc" />
+          <rect width="36" height="3.4" y="17" fill="#f8fafc" />
+          <rect width="16" height="13.6" fill="#1e3a8a" />
+          <circle cx="4.5" cy="4" r="1" fill="#fff" />
+          <circle cx="10.5" cy="4" r="1" fill="#fff" />
+          <circle cx="7.5" cy="7" r="1" fill="#fff" />
+          <circle cx="4.5" cy="10" r="1" fill="#fff" />
+          <circle cx="10.5" cy="10" r="1" fill="#fff" />
+        </svg>
+      );
+    case 'AE':
+      return (
+        <svg viewBox="0 0 36 24" className={className} aria-label="Emirados Árabes">
+          <rect width="27" height="8" x="9" y="0" fill="#00732f" />
+          <rect width="27" height="8" x="9" y="8" fill="#f8fafc" />
+          <rect width="27" height="8" x="9" y="16" fill="#111827" />
+          <rect width="9" height="24" x="0" y="0" fill="#ff0000" />
+        </svg>
+      );
+    case 'FR':
+      return (
+        <svg viewBox="0 0 36 24" className={className} aria-label="França">
+          <rect width="12" height="24" x="0" fill="#002395" />
+          <rect width="12" height="24" x="12" fill="#f8fafc" />
+          <rect width="12" height="24" x="24" fill="#ed2939" />
+        </svg>
+      );
   }
 };
 

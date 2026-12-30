@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   CareerProfile,
+  CarSetupConfig,
   CircuitId,
   CONSTRUCTOR_TEAMS,
   CustomAudioStatus,
@@ -45,6 +46,7 @@ import {
   PaintFinish,
   QualityPreset,
   RaceRewardSummary,
+  SessionMode,
   TIRE_COMPOUNDS,
   TireCompound,
   WeatherPreset,
@@ -103,6 +105,7 @@ interface StartScreenProps {
 }
 
 type StartDrawerId = 'garage' | 'track' | 'race' | null;
+type TrackTabId = 'gp' | 'real3d';
 
 export const StartScreen: React.FC<StartScreenProps> = ({
   settings,
@@ -118,8 +121,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   gamepadStatus,
 }) => {
   const [activeDrawer, setActiveDrawer] = useState<StartDrawerId>(null);
+  const [trackTab, setTrackTab] = useState<TrackTabId>(() =>
+    getCircuitById(settings.circuitId).isReal3DGlb ? 'real3d' : 'gp'
+  );
 
   const activeCircuit = getCircuitById(settings.circuitId);
+  const gpCircuits = CIRCUITS.filter((c) => !c.isReal3DGlb);
+  const real3DCircuits = CIRCUITS.filter((c) => c.isReal3DGlb);
   const activeConstructor = getConstructorById(settings.constructorId);
   const activeWeather = WEATHER_PRESETS[settings.weather];
   const activeCompound = TIRE_COMPOUNDS[settings.startingCompound];
@@ -441,14 +449,113 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       Pintura: <strong className="text-zinc-200">{FINISH_LABEL[activeConstructor.finish]}</strong>
                     </span>
                   </div>
+
+                  {/* Engineering Car Setup Section */}
+                  <div className="border-t border-white/10 pt-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-display text-xs font-bold tracking-wider text-amber-300 uppercase">
+                        Engenharia · Setup do Carro
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            {
+                              label: 'Vel. Máx',
+                              preset: { frontWing: 3, rearWing: 3, brakeBias: 56, diffLock: 82, rideHeight: 4 },
+                            },
+                            {
+                              label: 'Equil.',
+                              preset: { frontWing: 6, rearWing: 6, brakeBias: 57, diffLock: 75, rideHeight: 5 },
+                            },
+                            {
+                              label: 'Downforce',
+                              preset: { frontWing: 10, rearWing: 10, brakeBias: 58, diffLock: 68, rideHeight: 3 },
+                            },
+                          ] as { label: string; preset: CarSetupConfig }[]
+                        ).map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => onUpdateSettings({ carSetup: p.preset })}
+                            className="rounded-md border border-white/15 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-zinc-800 active:scale-95"
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-[11px]">
+                      {(
+                        [
+                          { key: 'frontWing', label: 'Asa Dianteira', min: 1, max: 11, unit: '' },
+                          { key: 'rearWing', label: 'Asa Traseira', min: 1, max: 11, unit: '' },
+                          { key: 'brakeBias', label: 'Balanço de Freio', min: 50, max: 62, unit: '%' },
+                          { key: 'diffLock', label: 'Diferencial', min: 50, max: 100, unit: '%' },
+                          { key: 'rideHeight', label: 'Altura do Assoalho', min: 1, max: 11, unit: '' },
+                        ] as const
+                      ).map((sl) => (
+                        <div key={sl.key} className="space-y-0.5">
+                          <div className="flex justify-between">
+                            <span className="text-zinc-300">{sl.label}</span>
+                            <span className="font-telemetry font-bold text-white">
+                              {settings.carSetup[sl.key]}{sl.unit}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={sl.min}
+                            max={sl.max}
+                            step={1}
+                            value={settings.carSetup[sl.key]}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                carSetup: {
+                                  ...settings.carSetup,
+                                  [sl.key]: parseInt(e.target.value, 10),
+                                },
+                              })
+                            }
+                            className="h-1.5 w-full cursor-pointer appearance-none rounded bg-zinc-800 accent-amber-400"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
 
-              {/* DRAWER 2: PISTA (5 Circuits + Flag + Animated 3D Track Map + Stats) */}
+              {/* DRAWER 2: PISTA (GP Circuits + 9 Real 3D .GLB Scanned Tracks!) */}
               {activeDrawer === 'track' && (
-                <div className="space-y-3.5">
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                    {CIRCUITS.map((c) => {
+                <div className="space-y-3">
+                  {/* Category Switcher */}
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-zinc-900 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setTrackTab('gp')}
+                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                        trackTab === 'gp'
+                          ? 'bg-red-600 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Grand Prix F1 ({gpCircuits.length} · IA + DRS)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTrackTab('real3d')}
+                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                        trackTab === 'real3d'
+                          ? 'bg-sky-600 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Pistas 3D Reais ({real3DCircuits.length} · .GLB)
+                    </button>
+                  </div>
+
+                  <div className={`grid gap-1.5 ${trackTab === 'gp' ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-3'}`}>
+                    {(trackTab === 'gp' ? gpCircuits : real3DCircuits).map((c) => {
                       const selected = c.id === settings.circuitId;
                       return (
                         <button
@@ -458,7 +565,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                           aria-pressed={selected}
                           className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all active:scale-95 ${
                             selected
-                              ? 'border-red-500/90 bg-red-600/20 text-white'
+                              ? c.isReal3DGlb
+                                ? 'border-sky-400/90 bg-sky-600/20 text-white'
+                                : 'border-red-500/90 bg-red-600/20 text-white'
                               : 'border-white/10 bg-zinc-900/65 text-zinc-300 hover:border-white/25 hover:bg-zinc-900'
                           }`}
                         >
@@ -471,7 +580,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                               {c.id === 'spa' ? 'Spa' : c.name}
                             </div>
                             <div className="text-[10px] text-zinc-400 leading-tight truncate">
-                              {c.countryName}
+                              {c.isReal3DGlb ? `${c.countryName} · ${c.glbSizeMb}` : c.countryName}
                             </div>
                           </div>
                         </button>
@@ -568,9 +677,36 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </div>
               )}
 
-              {/* DRAWER 3: CORRIDA (Laps, Weather & Tire Compound) */}
+              {/* DRAWER 3: CORRIDA (Session Format, Laps, Weather & Tire Compound) */}
               {activeDrawer === 'race' && (
                 <div className="space-y-4">
+                  {/* Session Mode Selector */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-semibold text-zinc-200">Formato da Sessão</span>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-zinc-900 p-1">
+                      {(
+                        [
+                          { id: 'race', label: 'Corrida Direta' },
+                          { id: 'qualifying_race', label: 'Quali + GP' },
+                          { id: 'timetrial', label: 'Treino + Ghost' },
+                        ] as { id: SessionMode; label: string }[]
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onUpdateSettings({ sessionMode: m.id })}
+                          className={`min-h-[34px] rounded-lg px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            settings.sessionMode === m.id
+                              ? 'bg-red-600 text-white'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Laps Selector */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
@@ -1118,6 +1254,144 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex flex-col">
                 <span className="text-xs sm:text-sm font-medium text-zinc-200">
+                  Transmissão
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  Manual: Q/E (teclado), LB/RB (controle) ou borboletas − / +
+                </span>
+              </div>
+              <div className="flex rounded-lg bg-zinc-900 p-1 border border-white/10 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ transmission: 'auto' })}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    settings.transmission === 'auto'
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ transmission: 'manual' })}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    settings.transmission === 'manual'
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Manual
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs sm:text-sm font-medium text-zinc-200">
+                  Controle de Tração (TC)
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  Desligado (Pro) libera sobresterço de potência nas saídas de curva
+                </span>
+              </div>
+              <div className="flex rounded-lg bg-zinc-900 p-1 border border-white/10 shrink-0">
+                {(
+                  [
+                    { id: 'off', label: 'Desl.' },
+                    { id: 'low', label: 'Médio' },
+                    { id: 'full', label: 'Total' },
+                  ] as const
+                ).map((tc) => (
+                  <button
+                    key={tc.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ tractionAssist: tc.id })}
+                    className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      settings.tractionAssist === tc.id
+                        ? 'bg-red-600 text-white'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {tc.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs sm:text-sm font-medium text-zinc-200">
+                  Retrovisor Virtual 3D
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  Espelho ao vivo no topo em modo Halo / T-Cam (paisagem)
+                </span>
+              </div>
+              <div className="flex rounded-lg bg-zinc-900 p-1 border border-white/10 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ virtualMirror: true })}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    settings.virtualMirror
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Lig.
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ virtualMirror: false })}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    !settings.virtualMirror
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Desl.
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs sm:text-sm font-medium text-zinc-200">
+                  Mãos no Volante
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  Ocultar mãos dá visão limpa estilo iRacing / ACC no cockpit
+                </span>
+              </div>
+              <div className="flex rounded-lg bg-zinc-900 p-1 border border-white/10 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ showDriverHands: false })}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    !settings.showDriverHands
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Oculto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ showDriverHands: true })}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    settings.showDriverHands
+                      ? 'bg-red-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Visível
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col">
+                <span className="text-xs sm:text-sm font-medium text-zinc-200">
                   Traçado Ideal 3D (Zonas de Frenagem)
                 </span>
                 <span className="text-[11px] text-zinc-400">
@@ -1325,6 +1599,7 @@ interface FinishScreenProps {
   career: CareerProfile;
   reward: RaceRewardSummary | null;
   onRestart: () => void;
+  onStartFromQuali?: () => void;
   onReturnToMenu: () => void;
   onOpenCareer: (tab?: 'car' | 'driver' | 'championship') => void;
 }
@@ -1334,6 +1609,7 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
   career,
   reward,
   onRestart,
+  onStartFromQuali,
   onReturnToMenu,
   onOpenCareer,
 }) => {
@@ -1463,10 +1739,22 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
                       {comp.short}
                     </span>
                   </div>
-                  <span className="font-telemetry text-[11px] font-medium text-zinc-400 tabular-nums shrink-0 ml-2">
-                    {driver.position === 1
-                      ? 'VENCEDOR'
-                      : `+${driver.gapSeconds.toFixed(2)}s`}
+                  <span className="font-telemetry text-[11px] font-medium text-zinc-400 tabular-nums shrink-0 ml-2 flex items-center gap-1.5">
+                    {telemetry.sessionFastestLapDriverId === driver.id && (
+                      <span className="rounded bg-fuchsia-500/25 px-1 py-0.5 text-[9px] font-bold text-fuchsia-300">
+                        VMR
+                      </span>
+                    )}
+                    {driver.timePenaltySec > 0 && (
+                      <span className="rounded bg-red-500/25 px-1 py-0.5 text-[9px] font-bold text-red-300">
+                        +{driver.timePenaltySec}s PEN
+                      </span>
+                    )}
+                    <span>
+                      {driver.position === 1
+                        ? 'VENCEDOR'
+                        : `+${driver.gapSeconds.toFixed(2)}s`}
+                    </span>
                   </span>
                 </div>
               );
@@ -1475,6 +1763,28 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
         </div>
 
         {/* Action Buttons */}
+        {telemetry.qualiCompleted && telemetry.isQualifying && onStartFromQuali ? (
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onReturnToMenu}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3 py-2 text-xs sm:text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-800 active:scale-95 whitespace-nowrap"
+            >
+              <Home className="h-4 w-4 shrink-0" />
+              <span>Circuitos</span>
+            </button>
+            <button
+              type="button"
+              onClick={onStartFromQuali}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 font-display text-xs sm:text-sm font-bold tracking-wider text-white transition-colors hover:bg-red-500 active:scale-95 whitespace-nowrap"
+            >
+              <Flag className="h-4 w-4 shrink-0" />
+              <span>
+                LARGAR NO GRID (P{telemetry.qualiGridPosition ?? telemetry.position})
+              </span>
+            </button>
+          </div>
+        ) : (
         <div className="mt-4 grid grid-cols-3 gap-2">
           <button
             type="button"
@@ -1503,6 +1813,7 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
             <span>Revanche</span>
           </button>
         </div>
+        )}
       </div>
     </div>
   );

@@ -33,6 +33,11 @@ interface HudProps {
   onTouchInput: (partial: Partial<ControlInput>) => void;
   onTogglePitRequest: () => void;
   onSelectNextPitCompound: (compound: TireCompound) => void;
+  onShiftUp: () => void;
+  onShiftDown: () => void;
+  onCycleFuelMix: () => void;
+  onCycleErsPolicy: () => void;
+  onAdjustBrakeBias: (delta: number) => void;
 }
 
 export function formatOrdinal(n: number): { num: string; suffix: string } {
@@ -93,16 +98,25 @@ export const HUD: React.FC<HudProps> = ({
   onTouchInput,
   onTogglePitRequest,
   onSelectNextPitCompound,
+  onShiftUp,
+  onShiftDown,
+  onCycleFuelMix,
+  onCycleErsPolicy,
+  onAdjustBrakeBias,
 }) => {
+  const [mfdOpen, setMfdOpen] = useState(false);
   const steerPointerIdRef = useRef<number | null>(null);
-  const steerDirectionRef = useRef<-1 | 0 | 1>(0);
+  const steerValueRef = useRef(0);
   const steerPadRef = useRef<HTMLDivElement | null>(null);
   const splitPointersRef = useRef<Map<number, -1 | 1>>(new Map());
 
+  const [steerAnalog, setSteerAnalog] = useState(0);
   const [steerSide, setSteerSide] = useState<-1 | 0 | 1>(0);
   const [brakeHeld, setBrakeHeld] = useState(false);
   const [gasHeld, setGasHeld] = useState(false);
   const [drsHeld, setDrsHeld] = useState(false);
+  const [ersHeld, setErsHeld] = useState(false);
+  const [lookBackHeld, setLookBackHeld] = useState(false);
 
   const [tiltSteerValue, setTiltSteerValue] = useState(0);
   const [needsTiltPermission, setNeedsTiltPermission] = useState(false);
@@ -111,30 +125,44 @@ export const HUD: React.FC<HudProps> = ({
   const hideTouchControls =
     gamepadStatus.connected && settings.autoHideTouchOnGamepad;
 
-  const updateSteerDirection = useCallback(
-    (nextDir: -1 | 0 | 1, hapticOnChange = true) => {
-      if (steerDirectionRef.current !== nextDir) {
-        if (hapticOnChange && nextDir !== 0) {
-          triggerHaptic(15);
-        }
-        steerDirectionRef.current = nextDir;
-        setSteerSide(nextDir);
-        onTouchInput({ steer: nextDir });
+  const updateAnalogSteer = useCallback(
+    (nextVal: number, hapticOnZeroCross = false) => {
+      const clamped = Math.max(-1, Math.min(1, nextVal));
+      const nextSide: -1 | 0 | 1 =
+        clamped < -0.12 ? -1 : clamped > 0.12 ? 1 : 0;
+      const prevSide: -1 | 0 | 1 =
+        steerValueRef.current < -0.12 ? -1 : steerValueRef.current > 0.12 ? 1 : 0;
+      if (hapticOnZeroCross && nextSide !== 0 && nextSide !== prevSide) {
+        triggerHaptic(12);
       }
+      steerValueRef.current = clamped;
+      setSteerAnalog(clamped);
+      setSteerSide(nextSide);
+      onTouchInput({ steer: clamped });
     },
     [onTouchInput]
   );
 
   useEffect(() => {
     steerPointerIdRef.current = null;
-    steerDirectionRef.current = 0;
+    steerValueRef.current = 0;
     splitPointersRef.current.clear();
+    setSteerAnalog(0);
     setSteerSide(0);
     setBrakeHeld(false);
     setGasHeld(false);
     setDrsHeld(false);
+    setErsHeld(false);
+    setLookBackHeld(false);
     setTiltSteerValue(0);
-    onTouchInput({ steer: 0, throttle: 0, brake: 0, drsPressed: false });
+    onTouchInput({
+      steer: 0,
+      throttle: 0,
+      brake: 0,
+      drsPressed: false,
+      ersOvertakePressed: false,
+      lookBackPressed: false,
+    });
   }, [settings.controlScheme, hideTouchControls, onTouchInput]);
 
   // Tilt / Gyroscope Steering
@@ -214,12 +242,16 @@ export const HUD: React.FC<HudProps> = ({
     }
   };
 
-  // Slideable Steering Pad
-  const evaluateSteerPadX = (clientX: number): -1 | 1 => {
+  // Continuous Analog Touch Steering Pad (proportional slide + direct edge tap)
+  const evaluateSteerPadX = (clientX: number): number => {
     const el = steerPadRef.current;
-    if (!el) return -1;
+    if (!el) return 0;
     const rect = el.getBoundingClientRect();
-    return clientX < rect.left + rect.width * 0.5 ? -1 : 1;
+    const center = rect.left + rect.width * 0.5;
+    const maxRadius = Math.max(24, rect.width * 0.42);
+    const raw = (clientX - center) / maxRadius;
+    if (Math.abs(raw) < 0.08) return 0;
+    return Math.max(-1, Math.min(1, raw * settings.steeringSensitivity));
   };
 
   const handleSteerPadDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -231,20 +263,20 @@ export const HUD: React.FC<HudProps> = ({
     } catch {
       // ignore
     }
-    updateSteerDirection(evaluateSteerPadX(e.clientX), true);
+    updateAnalogSteer(evaluateSteerPadX(e.clientX), true);
   };
 
   const handleSteerPadMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (steerPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
-    updateSteerDirection(evaluateSteerPadX(e.clientX), true);
+    updateAnalogSteer(evaluateSteerPadX(e.clientX), true);
   };
 
   const handleSteerPadUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (steerPointerIdRef.current !== e.pointerId) return;
     e.preventDefault();
     steerPointerIdRef.current = null;
-    updateSteerDirection(0, false);
+    updateAnalogSteer(0, false);
   };
 
   // Split-Screen Tap
@@ -254,7 +286,7 @@ export const HUD: React.FC<HudProps> = ({
       sum += dir;
     });
     const nextDir: -1 | 0 | 1 = sum < 0 ? -1 : sum > 0 ? 1 : 0;
-    updateSteerDirection(nextDir, false);
+    updateAnalogSteer(nextDir, false);
   };
 
   const handleSplitDown = (dir: -1 | 1) => (e: React.PointerEvent<HTMLDivElement>) => {
@@ -277,88 +309,134 @@ export const HUD: React.FC<HudProps> = ({
   };
 
   const renderDrsButton = (compact = false) => {
-    const sizeClass = compact ? 'h-[58px] w-[58px]' : 'h-[66px] w-[66px] sm:h-[74px] sm:w-[74px]';
-    const radius = 29;
-    const circumference = 2 * Math.PI * radius;
-    const dashOffset = circumference * (1 - Math.max(0, Math.min(1, telemetry.drsCharge)));
+    const sizeClass = compact ? 'h-[50px] w-[50px]' : 'h-[56px] w-[56px] sm:h-[64px] sm:w-[64px]';
     const isActive = telemetry.drsActive || drsHeld;
     const ringColor = isActive
       ? '#34d399'
       : telemetry.drsAvailable
         ? '#38bdf8'
-        : '#71717a';
+        : telemetry.drsInZone
+          ? '#fbbf24'
+          : '#52525b';
+    const ersSizeClass = compact ? 'h-[50px] w-[50px]' : 'h-[56px] w-[56px] sm:h-[64px] sm:w-[64px]';
+    const radius = 29;
+    const circumference = 2 * Math.PI * radius;
+    const ersDashOffset = circumference * (1 - Math.max(0, Math.min(1, telemetry.ersBatteryPct / 100)));
+    const ersOn = telemetry.ersActive || ersHeld;
 
     return (
-      <button
-        type="button"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          try {
-            e.currentTarget.setPointerCapture(e.pointerId);
-          } catch {
-            // ignore
-          }
-          triggerHaptic(15);
-          setDrsHeld(true);
-          onTouchInput({ drsPressed: true });
-        }}
-        onPointerUp={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setDrsHeld(false);
-          onTouchInput({ drsPressed: false });
-        }}
-        onPointerCancel={() => {
-          setDrsHeld(false);
-          onTouchInput({ drsPressed: false });
-        }}
-        aria-label="Ativar DRS"
-        className={`group relative flex flex-col items-center justify-center rounded-full transition-transform duration-100 active:scale-92 ${sizeClass} ${
-          isActive
-            ? 'scale-94 bg-emerald-500/90 text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.55)]'
-            : telemetry.drsAvailable
-              ? 'bg-zinc-950/78 text-sky-300 shadow-[0_0_18px_rgba(56,189,248,0.3)]'
-              : 'bg-zinc-950/65 text-zinc-400'
-        }`}
-      >
-        {/* Radial DRS Charge Progress Ring */}
-        <svg
-          viewBox="0 0 68 68"
-          className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
-          aria-hidden="true"
-        >
-          <circle
-            cx="34"
-            cy="34"
-            r={radius}
-            fill="none"
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="3.2"
-          />
-          <circle
-            cx="34"
-            cy="34"
-            r={radius}
-            fill="none"
-            stroke={ringColor}
-            strokeWidth="3.4"
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={dashOffset}
-            className="transition-all duration-100"
-          />
-        </svg>
-
-        <Zap
-          className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${
-            isActive ? 'fill-current text-zinc-950' : ''
+      <div className="flex items-center gap-2">
+        {/* Dedicated MGU-K ERS Overtake Button */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            triggerHaptic(14);
+            setErsHeld(true);
+            onTouchInput({ ersOvertakePressed: true });
+          }}
+          onPointerUp={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setErsHeld(false);
+            onTouchInput({ ersOvertakePressed: false });
+          }}
+          onPointerCancel={() => {
+            setErsHeld(false);
+            onTouchInput({ ersOvertakePressed: false });
+          }}
+          aria-label="Ativar ERS Overtake"
+          className={`group relative flex flex-col items-center justify-center rounded-full transition-transform duration-100 active:scale-92 ${ersSizeClass} ${
+            ersOn
+              ? 'scale-94 bg-lime-400/90 text-zinc-950 shadow-[0_0_20px_rgba(163,230,53,0.55)]'
+              : telemetry.ersBatteryPct > 15
+                ? 'bg-zinc-950/78 text-lime-300'
+                : 'bg-zinc-950/65 text-zinc-500'
           }`}
-        />
-        <span className="mt-0.5 font-display text-[10px] sm:text-[11px] font-bold tracking-widest leading-none">
-          DRS
-        </span>
-      </button>
+        >
+          <svg
+            viewBox="0 0 68 68"
+            className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+            aria-hidden="true"
+          >
+            <circle
+              cx="34"
+              cy="34"
+              r={radius}
+              fill="none"
+              stroke="rgba(255,255,255,0.12)"
+              strokeWidth="3.2"
+            />
+            <circle
+              cx="34"
+              cy="34"
+              r={radius}
+              fill="none"
+              stroke={ersOn ? '#09090b' : '#a3e635'}
+              strokeWidth="3.4"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={ersDashOffset}
+              className="transition-all duration-100"
+            />
+          </svg>
+          <Zap className="h-3.5 w-3.5" />
+          <span className="mt-0.5 font-display text-[9px] sm:text-[10px] font-bold tracking-widest leading-none">
+            ERS
+          </span>
+        </button>
+
+        {/* Dedicated FIA DRS Rear-Wing Button */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            triggerHaptic(15);
+            setDrsHeld(true);
+            onTouchInput({ drsPressed: true });
+          }}
+          onPointerUp={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDrsHeld(false);
+            onTouchInput({ drsPressed: false });
+          }}
+          onPointerCancel={() => {
+            setDrsHeld(false);
+            onTouchInput({ drsPressed: false });
+          }}
+          aria-label="Ativar DRS"
+          className={`group relative flex flex-col items-center justify-center rounded-full border-2 transition-transform duration-100 active:scale-92 ${sizeClass} ${
+            isActive
+              ? 'scale-94 border-emerald-300 bg-emerald-500/90 text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.55)]'
+              : telemetry.drsAvailable
+                ? 'border-sky-400 bg-zinc-950/84 text-sky-300 shadow-[0_0_18px_rgba(56,189,248,0.4)]'
+                : telemetry.drsInZone
+                  ? 'border-amber-400/70 bg-zinc-950/78 text-amber-300'
+                  : 'border-white/15 bg-zinc-950/65 text-zinc-400'
+          }`}
+          style={!isActive ? { borderColor: ringColor } : undefined}
+        >
+          <span className="font-display text-[10px] sm:text-[11px] font-bold tracking-widest leading-none">
+            DRS
+          </span>
+          <span className="mt-0.5 font-telemetry text-[7px] font-bold uppercase opacity-85">
+            {isActive ? 'ABERTO' : telemetry.drsAvailable ? 'PRONTO' : telemetry.drsInZone ? 'ZONA' : 'FIA'}
+          </span>
+        </button>
+      </div>
     );
   };
 
@@ -540,10 +618,11 @@ export const HUD: React.FC<HudProps> = ({
     telemetry.pitStopDuration * (1 - telemetry.pitStopProgress)
   );
 
-  const gearLabel = telemetry.gear <= 0 ? 'N' : String(telemetry.gear);
+  const gearLabel =
+    telemetry.gear < 0 ? 'R' : telemetry.gear === 0 ? 'N' : String(telemetry.gear);
   const throttlePct = Math.round(Math.max(0, Math.min(1, telemetry.throttle)) * 100);
   const brakePct = Math.round(Math.max(0, Math.min(1, telemetry.brake)) * 100);
-  const ersPct = Math.round(Math.max(0, Math.min(1, telemetry.drsCharge)) * 100);
+  const ersPct = Math.round(Math.max(0, Math.min(100, telemetry.ersBatteryPct)));
 
   // Split minimap path into 3 distinct sector polylines for HD sector coloring (S1 Amber, S2 Sky, S3 Crisp White)
   const pathLen = telemetry.minimapPath.length;
@@ -580,6 +659,15 @@ export const HUD: React.FC<HudProps> = ({
       return {
         text: 'SENTIDO INVERSO',
         className: 'border-red-500/70 bg-red-950/92 text-red-200',
+      };
+    }
+    if (telemetry.lapInvalidated) {
+      return {
+        text:
+          telemetry.timePenaltySec > 0
+            ? `VOLTA INVALIDADA · +${telemetry.timePenaltySec}s PEN · AVISO ${telemetry.trackLimitWarnings}`
+            : `VOLTA INVALIDADA · LIMITE DE PISTA (${telemetry.trackLimitWarnings % 3 === 0 && telemetry.trackLimitWarnings > 0 ? 3 : telemetry.trackLimitWarnings % 3}/3)`,
+        className: 'border-red-500/80 bg-red-950/94 text-red-200',
       };
     }
     if (telemetry.pitLimiterActive) {
@@ -629,6 +717,30 @@ export const HUD: React.FC<HudProps> = ({
           ? 'PISTA MOLHADA · USE BOX P/ PNEUS INTER / CHUVA'
           : 'PISTA MOLHADA · PNEUS CHUVA',
         className: 'border-sky-400/65 bg-zinc-950/92 text-sky-300',
+      };
+    }
+    const maxTireTemp = Math.max(
+      telemetry.tireTempsC[0],
+      telemetry.tireTempsC[1],
+      telemetry.tireTempsC[2],
+      telemetry.tireTempsC[3]
+    );
+    const minTireTemp = Math.min(
+      telemetry.tireTempsC[0],
+      telemetry.tireTempsC[1],
+      telemetry.tireTempsC[2],
+      telemetry.tireTempsC[3]
+    );
+    if (maxTireTemp >= activeTireSpec.overheatTempC) {
+      return {
+        text: `PNEUS SUPERAQUECENDO (${maxTireTemp}°C)`,
+        className: 'border-red-500/70 bg-red-950/90 text-red-200',
+      };
+    }
+    if (minTireTemp <= activeTireSpec.optTempMinC - 16 && telemetry.speedKmh > 60) {
+      return {
+        text: `PNEUS FRIOS (${minTireTemp}°C) · ADERÊNCIA REDUZIDA`,
+        className: 'border-sky-400/65 bg-zinc-950/90 text-sky-300',
       };
     }
     if (telemetry.offTrack) {
@@ -858,18 +970,64 @@ export const HUD: React.FC<HudProps> = ({
         </div>
       )}
 
-      {/* TOP-CENTER OVERLAY: Landscape Minimap + Start Lights + Pit Box Card (+ Landscape Alert Pill) */}
+      {/* TOP-CENTER OVERLAY: Virtual Rear-View Mirror Frame / Landscape Minimap + Delta Bar + Engineer Radio + Start Lights + Pit Box Card */}
       <div
         className={`pointer-events-none fixed left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5 max-w-[92vw] ${
           !isLandscape
             ? 'top-[214px]'
-            : isCompactLandscape
-              ? 'top-1.5'
-              : 'top-2.5'
+            : telemetry.virtualMirrorActive
+              ? 'top-[10px]'
+              : isCompactLandscape
+                ? 'top-1.5'
+                : 'top-2.5'
         }`}
       >
-        {/* In Landscape, keep the HD Translucent Minimap centered above cockpit */}
-        {isLandscape && renderMinimapCard(false)}
+        {/* Virtual 3D Mirror translucent border frame matching WebGL scissor window */}
+        {telemetry.virtualMirrorActive && isLandscape ? (
+          <div
+            className="relative rounded-md border border-white/30 shadow-[0_6px_22px_rgba(0,0,0,0.5)]"
+            style={{ width: 'clamp(180px, 24vw, 300px)', height: '54px' }}
+          >
+            <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded bg-zinc-950/90 px-1.5 py-[1px] font-display text-[7px] font-bold tracking-widest text-zinc-300 border border-white/15">
+              RETROVISOR
+            </span>
+          </div>
+        ) : (
+          isLandscape && renderMinimapCard(false)
+        )}
+
+        {/* Live Timing Delta Bar (vs Session Best / Pole Target) */}
+        {telemetry.phase === 'racing' && telemetry.deltaBestSec !== null && (
+          <div
+            className={`mt-1 flex items-center gap-2 rounded-lg border px-2.5 py-0.5 font-telemetry text-[11px] font-bold tabular-nums shadow-md ${
+              telemetry.deltaBestSec <= 0
+                ? 'border-emerald-400/70 bg-emerald-950/85 text-emerald-300'
+                : 'border-red-500/70 bg-red-950/85 text-red-300'
+            }`}
+          >
+            <span className="font-display text-[9px] tracking-wider opacity-85">DELTA</span>
+            <span>
+              {telemetry.deltaBestSec <= 0 ? '' : '+'}
+              {telemetry.deltaBestSec.toFixed(3)}s
+            </span>
+          </div>
+        )}
+
+        {/* Engineer Radio Toast */}
+        {telemetry.radioMessage && (
+          <div
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-display font-bold tracking-wider shadow-lg ${
+              telemetry.radioMessage.tone === 'purple'
+                ? 'border-fuchsia-400/75 bg-fuchsia-950/90 text-fuchsia-200'
+                : telemetry.radioMessage.tone === 'warn'
+                  ? 'border-amber-400/75 bg-zinc-950/92 text-amber-300'
+                  : 'border-sky-400/65 bg-zinc-950/90 text-sky-200'
+            }`}
+          >
+            <span className="h-2 w-2 rounded-full bg-current animate-pulse shrink-0" />
+            <span>RÁDIO: {telemetry.radioMessage.text}</span>
+          </div>
+        )}
 
         {/* Race Start Lights */}
         {(telemetry.phase === 'countdown' || telemetry.countdownLights === -1) && (
@@ -1036,12 +1194,20 @@ export const HUD: React.FC<HudProps> = ({
                             {comp.short}
                           </span>
                         </div>
-                        <span className="font-telemetry text-[9px] sm:text-[10px] text-zinc-300 tabular-nums shrink-0 ml-1">
+                        <span
+                          className={`font-telemetry text-[9px] sm:text-[10px] tabular-nums shrink-0 ml-1 ${
+                            telemetry.sessionFastestLapDriverId === driver.id
+                              ? 'text-fuchsia-300 font-bold'
+                              : 'text-zinc-300'
+                          }`}
+                        >
                           {driver.inPit
                             ? 'BOX'
                             : driver.position === 1
-                              ? 'LÍDER'
-                              : `+${driver.gapSeconds.toFixed(1)}s`}
+                              ? driver.timePenaltySec > 0
+                                ? `LÍD +${driver.timePenaltySec}s`
+                                : 'LÍDER'
+                              : `+${driver.gapSeconds.toFixed(1)}s${driver.timePenaltySec > 0 ? ` (+${driver.timePenaltySec}s)` : ''}`}
                         </span>
                       </div>
                     );
@@ -1084,6 +1250,41 @@ export const HUD: React.FC<HudProps> = ({
 
               <button
                 type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                  triggerHaptic(10);
+                  setLookBackHeld(true);
+                  onTouchInput({ lookBackPressed: true });
+                }}
+                onPointerUp={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setLookBackHeld(false);
+                  onTouchInput({ lookBackPressed: false });
+                }}
+                onPointerCancel={() => {
+                  setLookBackHeld(false);
+                  onTouchInput({ lookBackPressed: false });
+                }}
+                aria-label="Segurar para olhar para trás"
+                title="Olhar para trás (V)"
+                className={`flex items-center justify-center rounded-lg border text-[10px] font-display font-bold tracking-wider transition-colors active:scale-95 shrink-0 ${
+                  lookBackHeld
+                    ? 'border-sky-400 bg-sky-500/30 text-sky-200'
+                    : 'border-white/15 bg-zinc-950/84 text-zinc-200 hover:bg-zinc-800'
+                } ${isCompactLandscape || !isLandscape ? 'h-[32px] px-2' : 'h-[36px] px-2.5'}`}
+              >
+                TRÁS
+              </button>
+
+              <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   triggerHaptic(12);
@@ -1096,7 +1297,11 @@ export const HUD: React.FC<HudProps> = ({
               >
                 <Camera className="h-3.5 w-3.5 text-zinc-300" />
                 <span className="hidden sm:inline">
-                  {telemetry.cameraMode === 'chase' ? 'Externa' : 'Cockpit'}
+                  {telemetry.cameraMode === 'cockpit'
+                    ? 'Halo'
+                    : telemetry.cameraMode === 'tcam'
+                      ? 'T-Cam'
+                      : 'Externa'}
                 </span>
               </button>
 
@@ -1158,7 +1363,9 @@ export const HUD: React.FC<HudProps> = ({
                   VOLTA
                 </span>
                 <span
-                  className={`font-telemetry font-bold tracking-tight text-white tabular-nums ${
+                  className={`font-telemetry font-bold tracking-tight tabular-nums ${
+                    telemetry.lapInvalidated ? 'text-red-400 line-through' : 'text-white'
+                  } ${
                     isCompactLandscape || !isLandscape ? 'text-sm' : 'text-base sm:text-lg'
                   }`}
                 >
@@ -1178,8 +1385,94 @@ export const HUD: React.FC<HudProps> = ({
               </div>
             </div>
 
-            {/* In Portrait mode, place Minimap cleanly directly below the Top-Right Sector Timer */}
-            {!isLandscape && renderMinimapCard(true)}
+            {/* In Portrait mode OR when Virtual 3D Mirror occupies top-center, place Minimap cleanly below Top-Right Timer */}
+            {(!isLandscape || telemetry.virtualMirrorActive) && renderMinimapCard(true)}
+
+            {/* Toggleable In-Race MFD (Multi-Function Display: Fuel Mix, ERS Policy, Brake Bias) */}
+            {telemetry.phase === 'racing' && (
+              <div className="pointer-events-auto flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMfdOpen((v) => !v);
+                  }}
+                  className={`rounded-lg border px-2 py-0.5 font-display text-[9px] font-bold tracking-wider transition-colors ${
+                    mfdOpen
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                      : 'border-white/15 bg-zinc-950/80 text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  MFD {mfdOpen ? '▾' : '▸'}
+                </button>
+                {mfdOpen && (
+                  <div className="w-[152px] rounded-xl border border-amber-400/35 bg-zinc-950/90 p-2 text-[10px] shadow-xl space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCycleFuelMix();
+                      }}
+                      className="flex w-full items-center justify-between rounded bg-zinc-900 px-2 py-1 hover:bg-zinc-800"
+                    >
+                      <span className="text-zinc-400">COMB</span>
+                      <span className="font-telemetry font-bold text-amber-300 uppercase">
+                        {telemetry.fuelMix === 'lean'
+                          ? 'ECO'
+                          : telemetry.fuelMix === 'rich'
+                            ? 'RICO'
+                            : 'PAD'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCycleErsPolicy();
+                      }}
+                      className="flex w-full items-center justify-between rounded bg-zinc-900 px-2 py-1 hover:bg-zinc-800"
+                    >
+                      <span className="text-zinc-400">ERS</span>
+                      <span className="font-telemetry font-bold text-lime-300 uppercase">
+                        {telemetry.ersPolicy === 'harvest'
+                          ? 'POUP'
+                          : telemetry.ersPolicy === 'hotlap'
+                            ? 'HOT'
+                            : 'AUTO'}
+                      </span>
+                    </button>
+                    <div className="flex items-center justify-between rounded bg-zinc-900 px-1.5 py-0.5">
+                      <span className="text-zinc-400 pl-0.5">FREIO</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAdjustBrakeBias(-1);
+                          }}
+                          className="h-4 w-4 rounded bg-zinc-800 font-bold text-white"
+                        >
+                          −
+                        </button>
+                        <span className="font-telemetry font-bold text-white min-w-[26px] text-center">
+                          {telemetry.brakeBias}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAdjustBrakeBias(1);
+                          }}
+                          className="h-4 w-4 rounded bg-zinc-800 font-bold text-white"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1248,9 +1541,14 @@ export const HUD: React.FC<HudProps> = ({
                   >
                     {telemetry.speedKmh}
                   </span>
-                  <span className="font-display text-[10px] font-bold tracking-widest text-zinc-400">
-                    KM/H
-                  </span>
+                  <div className="flex flex-col items-end leading-tight">
+                    <span className="font-display text-[9px] font-bold tracking-widest text-zinc-400">
+                      KM/H
+                    </span>
+                    <span className="font-telemetry text-[10px] font-bold text-amber-300 tabular-nums">
+                      {Math.hypot(telemetry.gForceLat, telemetry.gForceLong).toFixed(1)}G
+                    </span>
+                  </div>
                 </div>
 
                 {/* Live RPM Bar + Numeric RPM */}
@@ -1289,11 +1587,18 @@ export const HUD: React.FC<HudProps> = ({
                 onPointerCancel={handleSteerPadUp}
                 onLostPointerCapture={handleSteerPadUp}
                 role="group"
-                aria-label="Controles de Direção — Toque ou deslize para esquerda e direita"
-                className={`pointer-events-auto relative flex items-center justify-between touch-none select-none ${
-                  isCompactLandscape ? 'gap-2.5' : 'gap-3 sm:gap-3.5'
-                }`}
+                aria-label="Controles de Direção Analógica — Toque ou deslize proporcionalmente"
+                className={`pointer-events-auto relative flex flex-col items-center gap-1 touch-none select-none`}
               >
+                {/* Live Analog Steering Axis Readout */}
+                <div className="pointer-events-none relative h-1.5 w-full overflow-hidden rounded-full bg-zinc-900/90 border border-white/10">
+                  <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/30" />
+                  <div
+                    className="absolute top-0 bottom-0 w-2.5 -ml-[5px] rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]"
+                    style={{ left: `${50 + steerAnalog * 44}%` }}
+                  />
+                </div>
+                <div className={`flex items-center justify-between ${isCompactLandscape ? 'gap-2.5' : 'gap-3 sm:gap-3.5'}`}>
                 {/* Left Precision Circular Steering Ring */}
                 <div
                   className={`relative flex items-center justify-center rounded-full transition-all duration-100 ${
@@ -1409,6 +1714,7 @@ export const HUD: React.FC<HudProps> = ({
                     />
                   </svg>
                 </div>
+                </div>
               </div>
             )}
 
@@ -1464,18 +1770,84 @@ export const HUD: React.FC<HudProps> = ({
             )}
           </div>
 
-          {/* BOTTOM-CENTER: 100% OPEN & UNOBSTRUCTED FOR 3D BUTTERFLY STEERING WHEEL & ANIMATED HANDS */}
-          <div className="pointer-events-none hidden lg:flex flex-col items-center justify-end pb-0.5">
-            {gamepadStatus.connected ? (
-              <div className="flex items-center gap-1.5 rounded-md bg-zinc-950/65 px-2.5 py-0.5 text-[10px] font-medium text-zinc-300/85">
-                <Gamepad2 className="h-3 w-3 text-emerald-400" />
-                <span>Analógico Virar · RT Acel. · LT Freio · A/RB DRS · Y Câm.</span>
-              </div>
-            ) : (
-              <div className="rounded-md bg-zinc-950/60 px-2.5 py-0.5 text-[10px] font-medium text-zinc-300/80">
-                A/D Virar · {settings.autoThrottle ? 'S Freio' : 'W Acel. · S Freio'} · Espaço DRS · B Box · C Câmera
-              </div>
-            )}
+          {/* BOTTOM-CENTER: 100% OPEN & UNOBSTRUCTED FOR 3D STEERING WHEEL (shows ACC/iRacing Proximity Radar only when cars are alongside) */}
+          <div className="pointer-events-none flex flex-col items-center justify-end gap-1.5 pb-0.5">
+            {telemetry.radarContacts.length > 0 && telemetry.phase === 'racing' && (() => {
+              const leftWarn = telemetry.radarContacts.some(
+                (c) => c.relLatM < -0.5 && Math.abs(c.relFwdM) < 5.2
+              );
+              const rightWarn = telemetry.radarContacts.some(
+                (c) => c.relLatM > 0.5 && Math.abs(c.relFwdM) < 5.2
+              );
+              return (
+                <div
+                  className="relative h-[84px] w-[108px] rounded-2xl border border-white/15 bg-zinc-950/75 shadow-2xl"
+                  aria-label="Radar de proximidade"
+                >
+                  {/* Side blind-spot edge bars */}
+                  <div
+                    className={`absolute left-1 top-3 bottom-3 w-1 rounded-full transition-colors ${
+                      leftWarn ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)]' : 'bg-white/10'
+                    }`}
+                  />
+                  <div
+                    className={`absolute right-1 top-3 bottom-3 w-1 rounded-full transition-colors ${
+                      rightWarn ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)]' : 'bg-white/10'
+                    }`}
+                  />
+                  <svg viewBox="-6 -11 12 22" className="h-full w-full" aria-hidden="true">
+                    {/* Crosshair */}
+                    <line x1="0" y1="-10" x2="0" y2="10" stroke="rgba(255,255,255,0.08)" strokeWidth="0.18" />
+                    <line x1="-5" y1="0" x2="5" y2="0" stroke="rgba(255,255,255,0.08)" strokeWidth="0.18" />
+                    {/* Rival car rectangles */}
+                    {telemetry.radarContacts.map((c) => {
+                      const danger = Math.abs(c.relLatM) < 2.6 && Math.abs(c.relFwdM) < 5.2;
+                      return (
+                        <rect
+                          key={c.id}
+                          x={c.relLatM - 1.0}
+                          y={-c.relFwdM - 2.35}
+                          width="2.0"
+                          height="4.7"
+                          rx="0.4"
+                          fill={danger ? '#ef4444' : '#facc15'}
+                          stroke="#09090b"
+                          strokeWidth="0.22"
+                          opacity="0.95"
+                        />
+                      );
+                    })}
+                    {/* Player car silhouette at center */}
+                    <rect
+                      x="-1.0"
+                      y="-2.35"
+                      width="2.0"
+                      height="4.7"
+                      rx="0.45"
+                      fill="#ffffff"
+                      stroke="#09090b"
+                      strokeWidth="0.25"
+                    />
+                  </svg>
+                </div>
+              );
+            })()}
+            <div className="hidden lg:flex flex-col items-center justify-end">
+              {gamepadStatus.connected ? (
+                <div className="flex items-center gap-1.5 rounded-md bg-zinc-950/65 px-2.5 py-0.5 text-[10px] font-medium text-zinc-300/85">
+                  <Gamepad2 className="h-3 w-3 text-emerald-400" />
+                  <span>
+                    Analógico Virar · RT Acel. · LT Freio · A DRS · B ERS ·{' '}
+                    {settings.transmission === 'manual' ? 'LB/RB Marcha · ' : ''}Y Câm.
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-md bg-zinc-950/60 px-2.5 py-0.5 text-[10px] font-medium text-zinc-300/80">
+                  A/D Virar · {settings.autoThrottle ? 'S Freio' : 'W/S'} · Espaço DRS · Shift ERS ·{' '}
+                  {settings.transmission === 'manual' ? 'Q/E Marcha · ' : ''}V Trás · B Box · C Câm.
+                </div>
+              )}
+            </div>
           </div>
 
           {/* BOTTOM-RIGHT CORNER: GEAR & TRANSMISSION CLUSTER (SHIFT LEDs · GEAR N/1-8 · DRS/ERS · FUEL/TIRE/BOX) + PEDALS */}
@@ -1506,15 +1878,49 @@ export const HUD: React.FC<HudProps> = ({
                 })}
               </div>
 
-              {/* Large High-Contrast Gear Indicator + DRS/ERS Status Column */}
-              <div className="flex items-center justify-between gap-2.5">
+              {/* Large High-Contrast Gear Indicator (+ Manual Paddles) + DRS/ERS Status Column */}
+              <div className="flex items-center justify-between gap-2">
+                {settings.transmission === 'manual' && (
+                  <div className="flex flex-col gap-1">
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        triggerHaptic(10);
+                        onShiftUp();
+                      }}
+                      aria-label="Subir Marcha"
+                      className="flex h-6 w-6 items-center justify-center rounded-md border border-white/20 bg-zinc-800 text-xs font-bold text-white active:scale-90"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        triggerHaptic(10);
+                        onShiftDown();
+                      }}
+                      aria-label="Reduzir Marcha"
+                      className="flex h-6 w-6 items-center justify-center rounded-md border border-white/20 bg-zinc-800 text-xs font-bold text-white active:scale-90"
+                    >
+                      −
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-col items-center justify-center rounded-lg border border-white/10 bg-zinc-900/90 px-3 py-1 min-w-[54px] sm:min-w-[62px]">
                   <span className="font-display text-[8px] font-bold tracking-widest text-zinc-400 leading-none">
-                    MARCHA
+                    {telemetry.transmission === 'manual' ? 'MAN' : 'MARCHA'}
                   </span>
                   <span
                     className={`font-display font-bold leading-none tabular-nums mt-0.5 ${
-                      telemetry.gear <= 0 ? 'text-amber-400' : 'text-white'
+                      telemetry.gear < 0
+                        ? 'text-red-400'
+                        : telemetry.gear === 0
+                          ? 'text-amber-400'
+                          : 'text-white'
                     } ${isCompactLandscape ? 'text-2xl' : 'text-3xl sm:text-4xl'}`}
                   >
                     {gearLabel}
@@ -1529,36 +1935,95 @@ export const HUD: React.FC<HudProps> = ({
                         ? 'border-emerald-400 bg-emerald-500/30 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.45)]'
                         : telemetry.drsAvailable
                           ? 'border-sky-400/75 bg-sky-500/20 text-sky-300'
-                          : 'border-white/10 bg-zinc-900/90 text-zinc-400'
+                          : telemetry.drsInZone
+                            ? 'border-amber-400/60 bg-amber-500/15 text-amber-300'
+                            : 'border-white/10 bg-zinc-900/90 text-zinc-400'
                     }`}
                   >
                     <Zap className="h-3 w-3 shrink-0" />
                     <span className="truncate">
                       {telemetry.drsActive
-                        ? 'DRS ATIVO'
+                        ? 'DRS ABERTO'
                         : telemetry.drsAvailable
                           ? 'DRS PRONTO'
-                          : 'DRS'}
+                          : telemetry.drsInZone
+                            ? 'ZONA DRS'
+                            : 'DRS'}
                     </span>
                   </div>
 
                   {/* ERS Energy Bar */}
                   <div className="flex flex-col gap-0.5">
                     <div className="flex items-center justify-between text-[9px] font-telemetry tabular-nums">
-                      <span className="font-display font-bold text-lime-300 tracking-wider">
-                        ERS
+                      <span
+                        className={`font-display font-bold tracking-wider ${
+                          telemetry.ersActive ? 'text-amber-300' : 'text-lime-300'
+                        }`}
+                      >
+                        {telemetry.ersActive ? 'ERS+' : 'ERS'}
                       </span>
-                      <span className="text-zinc-200 font-semibold">{ersPct}%</span>
+                      <span className="text-zinc-200 font-semibold">
+                        {telemetry.ersEnergyMj.toFixed(1)}MJ
+                      </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-xs bg-zinc-900">
                       <div
                         className={`h-full transition-all duration-75 ${
-                          telemetry.drsActive ? 'bg-emerald-400' : 'bg-lime-400'
+                          telemetry.ersActive ? 'bg-amber-400' : 'bg-lime-400'
                         }`}
                         style={{ width: `${ersPct}%` }}
                       />
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* 4-Wheel Thermodynamic Tire Mini-Diagram + Carbon Brake Temperature */}
+              <div className="grid grid-cols-5 items-center gap-1 border-t border-white/10 pt-1.5">
+                {(['FL', 'FR', 'RL', 'RR'] as const).map((label, idx) => {
+                  const temp = telemetry.tireTempsC[idx];
+                  const wear = telemetry.tireWears[idx];
+                  const tempColor =
+                    temp < activeTireSpec.optTempMinC - 8
+                      ? 'border-sky-400/70 text-sky-300 bg-sky-500/15'
+                      : temp > activeTireSpec.overheatTempC
+                        ? 'border-red-500/80 text-red-300 bg-red-500/20'
+                        : temp > activeTireSpec.optTempMaxC
+                          ? 'border-amber-400/75 text-amber-300 bg-amber-500/15'
+                          : 'border-emerald-400/70 text-emerald-300 bg-emerald-500/15';
+                  return (
+                    <div
+                      key={label}
+                      className={`flex flex-col items-center rounded border px-0.5 py-0.5 leading-none ${tempColor}`}
+                      title={`${label}: ${temp}°C · ${wear}%`}
+                    >
+                      <span className="font-display text-[7px] font-bold opacity-85">{label}</span>
+                      <span className="font-telemetry text-[8.5px] font-bold tabular-nums mt-0.5">
+                        {temp}°
+                      </span>
+                      <div className="mt-0.5 h-[2px] w-full overflow-hidden rounded-full bg-black/45">
+                        <div
+                          className="h-full bg-current"
+                          style={{ width: `${Math.max(4, wear)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+                <div
+                  className={`flex flex-col items-center rounded border px-0.5 py-0.5 leading-none ${
+                    telemetry.brakeTempC > 950
+                      ? 'border-red-500/80 text-red-300 bg-red-500/20'
+                      : telemetry.brakeTempC > 750
+                        ? 'border-amber-400/70 text-amber-300 bg-amber-500/15'
+                        : 'border-white/15 text-zinc-300 bg-zinc-900/90'
+                  }`}
+                  title="Temperatura dos freios de carbono"
+                >
+                  <span className="font-display text-[7px] font-bold opacity-85">FR°</span>
+                  <span className="font-telemetry text-[8.5px] font-bold tabular-nums mt-0.5">
+                    {telemetry.brakeTempC}
+                  </span>
                 </div>
               </div>
 

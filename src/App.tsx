@@ -2,12 +2,17 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { Gamepad2 } from 'lucide-react';
 import { F1GameEngine } from './game/engine';
 import {
+  AssetLoadProgress,
+  setAssetLoadProgressListener,
+} from './game/assetLoader';
+import {
   CareerProfile,
   CarUpgradeKey,
   CircuitId,
   ConstructorId,
   ControlInput,
   CustomAudioStatus,
+  DEFAULT_CAR_SETUP,
   DriverSkillKey,
   GamepadStatus,
   GameSettings,
@@ -34,7 +39,22 @@ import { CareerModal } from './components/CareerModal';
 
 const SETTINGS_STORAGE_KEY = 'apex_gp_settings_v2';
 
-const VALID_CIRCUITS: CircuitId[] = ['interlagos', 'monza', 'spa', 'monaco', 'silverstone'];
+const VALID_CIRCUITS: CircuitId[] = [
+  'interlagos',
+  'monza',
+  'spa',
+  'monaco',
+  'silverstone',
+  'monaco_3d',
+  'interlagos_3d',
+  'nurburgring_3d',
+  'catalunya_3d',
+  'brands_hatch_3d',
+  'laguna_seca_3d',
+  'dubai_3d',
+  'leipzig_3d',
+  'lemans_3d',
+];
 const VALID_COMPOUNDS: TireCompound[] = ['soft', 'medium', 'hard', 'inter', 'wet'];
 const VALID_QUALITY: QualityPreset[] = ['auto', 'low', 'high', 'ultra'];
 const VALID_WEATHER: WeatherPreset[] = ['midday', 'golden', 'overcast', 'rain'];
@@ -43,8 +63,12 @@ const VALID_CONSTRUCTORS: ConstructorId[] = [
   'apex_bull',
   'silver_arrow',
   'papaya',
+  'mclaren_mcl60',
   'british_green',
   'alpine',
+  'f1_2022',
+  'lotus_16',
+  'lotus_49c',
 ];
 
 const DEFAULT_SETTINGS: GameSettings = {
@@ -61,6 +85,12 @@ const DEFAULT_SETTINGS: GameSettings = {
   showRacingLine: true,
   weather: 'midday',
   constructorId: 'rosso',
+  transmission: 'auto',
+  tractionAssist: 'low',
+  sessionMode: 'race',
+  virtualMirror: true,
+  showDriverHands: false,
+  carSetup: { ...DEFAULT_CAR_SETUP },
 };
 
 const REAL_F1_AUDIO_MIGRATION_KEY = 'apex_gp_real_f1_audio_v1';
@@ -132,6 +162,28 @@ function loadSavedSettings(): GameSettings {
         parsed.constructorId && VALID_CONSTRUCTORS.includes(parsed.constructorId)
           ? parsed.constructorId
           : 'rosso',
+      transmission: parsed.transmission === 'manual' ? 'manual' : 'auto',
+      tractionAssist:
+        parsed.tractionAssist === 'off' || parsed.tractionAssist === 'full'
+          ? parsed.tractionAssist
+          : 'low',
+      sessionMode:
+        parsed.sessionMode === 'qualifying_race' || parsed.sessionMode === 'timetrial'
+          ? parsed.sessionMode
+          : 'race',
+      virtualMirror:
+        typeof parsed.virtualMirror === 'boolean' ? parsed.virtualMirror : true,
+      showDriverHands:
+        typeof parsed.showDriverHands === 'boolean' ? parsed.showDriverHands : false,
+      carSetup: parsed.carSetup
+        ? {
+            frontWing: Math.max(1, Math.min(11, Math.round(parsed.carSetup.frontWing ?? 6))),
+            rearWing: Math.max(1, Math.min(11, Math.round(parsed.carSetup.rearWing ?? 6))),
+            brakeBias: Math.max(50, Math.min(62, Math.round(parsed.carSetup.brakeBias ?? 57))),
+            diffLock: Math.max(50, Math.min(100, Math.round(parsed.carSetup.diffLock ?? 75))),
+            rideHeight: Math.max(1, Math.min(11, Math.round(parsed.carSetup.rideHeight ?? 5))),
+          }
+        : { ...DEFAULT_CAR_SETUP },
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -145,14 +197,18 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   weather: 'midday',
   speedKmh: 0,
   gear: 0,
+  transmission: 'auto',
   rpm: 4200,
   rpmRatio: 0.25,
   throttle: 0,
   brake: 0,
-  ersEnergyMj: 2.6,
+  ersEnergyMj: 4.0,
+  ersBatteryPct: 100,
+  ersActive: false,
   ersMode: 'CHARGING',
   playerHeadingDeg: 0,
   tireDirt: 0,
+  wheelSpin: 0,
   currentSector: 1,
   sectorTimesMs: [null, null, null],
   sectorStatus: ['none', 'none', 'none'],
@@ -162,10 +218,28 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   totalLaps: 5,
   drsAvailable: false,
   drsActive: false,
-  drsCharge: 0.65,
+  drsInZone: false,
+  drsDetectionLocked: false,
+  drsCharge: 1.0,
   slipstream: false,
   offTrack: false,
   onCurb: false,
+  trackLimitWarnings: 0,
+  timePenaltySec: 0,
+  lapInvalidated: false,
+  sessionFastestLapMs: null,
+  sessionFastestLapDriverId: null,
+  radarContacts: [],
+  isQualifying: false,
+  isTimeTrial: false,
+  qualiCompleted: false,
+  qualiGridPosition: null,
+  deltaBestSec: null,
+  fuelMix: 'standard',
+  ersPolicy: 'balanced',
+  brakeBias: 57,
+  virtualMirrorActive: false,
+  radioMessage: null,
   countdownLights: 0,
   raceTimeMs: 0,
   currentLapMs: 0,
@@ -173,6 +247,12 @@ const INITIAL_TELEMETRY: HudTelemetry = {
   gapAheadSeconds: null,
   fuel: 100,
   tireWear: 100,
+  tireWears: [100, 100, 100, 100],
+  tireTempsC: [92, 92, 92, 92],
+  brakeTempC: 420,
+  gForceLat: 0,
+  gForceLong: 0,
+  slipAngleDeg: 0,
   tireCompound: 'medium',
   pitRequested: false,
   pitPhase: 'none',
@@ -214,15 +294,28 @@ export default function App() {
     up: false,
     down: false,
     space: false,
+    ers: false,
+    lookBack: false,
   });
+  const keySteerSmoothRef = useRef(0);
   const touchStateRef = useRef<ControlInput>({
     steer: 0,
     throttle: 0,
     brake: 0,
     drsPressed: false,
+    ersOvertakePressed: false,
+    lookBackPressed: false,
   });
 
   const [settings, setSettings] = useState<GameSettings>(() => loadSavedSettings());
+  const [assetProgress, setAssetProgress] = useState<AssetLoadProgress | null>(null);
+
+  useEffect(() => {
+    setAssetLoadProgressListener((p) => {
+      setAssetProgress(p.active ? p : null);
+    });
+    return () => setAssetLoadProgressListener(null);
+  }, []);
   const [telemetry, setTelemetry] = useState<HudTelemetry>(INITIAL_TELEMETRY);
   const [contextLost, setContextLost] = useState(false);
   const [gamepadStatus, setGamepadStatus] = useState<GamepadStatus>(
@@ -259,13 +352,24 @@ export default function App() {
   const syncMergedInput = useCallback(() => {
     const k = keyStateRef.current;
     const t = touchStateRef.current;
-    const keySteer = (k.right ? 1 : 0) - (k.left ? 1 : 0);
-    const steer = keySteer !== 0 ? keySteer : t.steer;
+    const keyActive = k.left || k.right;
+    const steer = keyActive || Math.abs(keySteerSmoothRef.current) > 0.01
+      ? keySteerSmoothRef.current
+      : t.steer;
     const throttle = k.up ? 1 : t.throttle;
     const brake = k.down ? 1 : t.brake;
     const drsPressed = k.space || t.drsPressed;
+    const ersOvertakePressed = k.ers || t.ersOvertakePressed;
+    const lookBackPressed = k.lookBack || t.lookBackPressed;
 
-    engineRef.current?.setInput({ steer, throttle, brake, drsPressed });
+    engineRef.current?.setInput({
+      steer,
+      throttle,
+      brake,
+      drsPressed,
+      ersOvertakePressed,
+      lookBackPressed,
+    });
   }, []);
 
   const showControllerToast = useCallback((message: string, connected: boolean) => {
@@ -399,8 +503,27 @@ export default function App() {
     };
   }, [showControllerToast]);
 
-  // Desktop keyboard controls (A/D, Arrows, W/S, Space DRS, B Pit Request, C Camera, Esc/P Pause)
+  // Desktop keyboard controls (A/D, Arrows, W/S, Space DRS, Shift/F ERS, Q/E Shift, V Look Back, B Pit, C Camera, Esc/P Pause)
   useEffect(() => {
+    let rafId = 0;
+    let lastT = performance.now();
+
+    const stepKeySteer = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+      lastT = now;
+      const k = keyStateRef.current;
+      const target = (k.right ? 1 : 0) - (k.left ? 1 : 0);
+      const prev = keySteerSmoothRef.current;
+      if (target !== 0 || Math.abs(prev) > 0.005) {
+        const rate = target === 0 ? 11.5 : 5.2;
+        const next = prev + (target - prev) * (1 - Math.exp(-rate * dt));
+        keySteerSmoothRef.current = Math.abs(next) < 0.004 && target === 0 ? 0 : next;
+        syncMergedInput();
+      }
+      rafId = requestAnimationFrame(stepKeySteer);
+    };
+    rafId = requestAnimationFrame(stepKeySteer);
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(
@@ -430,16 +553,32 @@ export default function App() {
         case 'Space':
           k.space = true;
           break;
+        case 'ShiftLeft':
+        case 'ShiftRight':
+        case 'KeyF':
+          k.ers = true;
+          break;
+        case 'KeyV':
+          k.lookBack = true;
+          break;
+        case 'KeyE':
+        case 'Period':
+          if (!e.repeat) engineRef.current?.shiftUp();
+          return;
+        case 'KeyQ':
+        case 'Comma':
+          if (!e.repeat) engineRef.current?.shiftDown();
+          return;
         case 'KeyB':
           if (!e.repeat) engineRef.current?.togglePitRequest();
-          break;
+          return;
         case 'KeyC':
           if (!e.repeat) engineRef.current?.toggleCameraMode();
-          break;
+          return;
         case 'Escape':
         case 'KeyP':
           if (!e.repeat) engineRef.current?.togglePause();
-          break;
+          return;
         default:
           return;
       }
@@ -468,6 +607,14 @@ export default function App() {
         case 'Space':
           k.space = false;
           break;
+        case 'ShiftLeft':
+        case 'ShiftRight':
+        case 'KeyF':
+          k.ers = false;
+          break;
+        case 'KeyV':
+          k.lookBack = false;
+          break;
         default:
           return;
       }
@@ -481,12 +628,17 @@ export default function App() {
         up: false,
         down: false,
         space: false,
+        ers: false,
+        lookBack: false,
       };
+      keySteerSmoothRef.current = 0;
       touchStateRef.current = {
         steer: 0,
         throttle: 0,
         brake: 0,
         drsPressed: false,
+        ersOvertakePressed: false,
+        lookBackPressed: false,
       };
       syncMergedInput();
     };
@@ -495,6 +647,7 @@ export default function App() {
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     return () => {
+      cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
@@ -567,6 +720,30 @@ export default function App() {
 
   const handleTogglePitRequest = useCallback(() => {
     engineRef.current?.togglePitRequest();
+  }, []);
+
+  const handleShiftUp = useCallback(() => {
+    engineRef.current?.shiftUp();
+  }, []);
+
+  const handleShiftDown = useCallback(() => {
+    engineRef.current?.shiftDown();
+  }, []);
+
+  const handleStartFromQuali = useCallback(() => {
+    engineRef.current?.startGrandPrixFromQuali();
+  }, []);
+
+  const handleCycleFuelMix = useCallback(() => {
+    engineRef.current?.cycleFuelMix();
+  }, []);
+
+  const handleCycleErsPolicy = useCallback(() => {
+    engineRef.current?.cycleErsPolicy();
+  }, []);
+
+  const handleAdjustBrakeBias = useCallback((delta: number) => {
+    engineRef.current?.adjustLiveBrakeBias(delta);
   }, []);
 
   const handleSelectNextPitCompound = useCallback((compound: TireCompound) => {
@@ -754,6 +931,11 @@ export default function App() {
           onTouchInput={handleTouchInput}
           onTogglePitRequest={handleTogglePitRequest}
           onSelectNextPitCompound={handleSelectNextPitCompound}
+          onShiftUp={handleShiftUp}
+          onShiftDown={handleShiftDown}
+          onCycleFuelMix={handleCycleFuelMix}
+          onCycleErsPolicy={handleCycleErsPolicy}
+          onAdjustBrakeBias={handleAdjustBrakeBias}
         />
       )}
 
@@ -783,6 +965,7 @@ export default function App() {
           career={career}
           reward={lastRaceReward}
           onRestart={handleStartRace}
+          onStartFromQuali={handleStartFromQuali}
           onReturnToMenu={handleReturnToMenu}
           onOpenCareer={(tab = 'car') => setCareerModalTab(tab)}
         />
@@ -801,6 +984,32 @@ export default function App() {
           onStartNewSeason={handleStartNewSeason}
           onResetCareer={handleResetCareer}
         />
+      )}
+
+      {/* Live 3D Asset Streaming Progress Bar (.GLB Cars & Real Tracks) */}
+      {assetProgress && assetProgress.active && (
+        <div className="pointer-events-none fixed left-1/2 top-16 z-50 w-[min(92vw,340px)] -translate-x-1/2 rounded-xl border border-sky-400/35 bg-zinc-950/92 px-3.5 py-2.5 text-white shadow-2xl backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-2 font-display font-bold tracking-wide text-sky-200 truncate">
+              <span className="h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+              <span className="truncate">Carregando {assetProgress.label}</span>
+            </span>
+            <span className="font-telemetry text-[11px] font-bold text-white tabular-nums shrink-0">
+              {assetProgress.pct}%
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-[width] duration-150"
+              style={{ width: `${Math.max(4, assetProgress.pct)}%` }}
+            />
+          </div>
+          {assetProgress.totalMb > 0 && (
+            <div className="mt-1 text-right font-telemetry text-[10px] text-zinc-400 tabular-nums">
+              {assetProgress.loadedMb.toFixed(1)} / {assetProgress.totalMb.toFixed(1)} MB
+            </div>
+          )}
+        </div>
       )}
     </main>
   );

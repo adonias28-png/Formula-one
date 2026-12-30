@@ -397,42 +397,98 @@ function createCircuitFlagTexture(
 }
 
 /** Procedural Monaco Riviera apartment facade texture (matte cream stucco + recessed balcony windows) */
+/** High-resolution Monaco Riviera architectural facade (stucco grain + limestone courses + French window frames + mullions) */
 function createMonacoFacadeTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 512;
+  c.width = 512;
+  c.height = 1024;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#ddd6ca';
-  ctx.fillRect(0, 0, 256, 512);
+  // Warm Mediterranean limestone / stucco base with subtle vertical weathering
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, 1024);
+  baseGrad.addColorStop(0, '#eae2d6');
+  baseGrad.addColorStop(0.7, '#dfd5c6');
+  baseGrad.addColorStop(1, '#c8beb0');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, 512, 1024);
 
-  // Subtle horizontal concrete floor ledges & Mediterranean recessed windows
+  // Subtle stucco grain & horizontal ashlar stone seams
+  const rand = seededRand(9012);
+  for (let i = 0; i < 2400; i++) {
+    const gx = rand() * 512;
+    const gy = rand() * 1024;
+    const alpha = 0.03 + rand() * 0.04;
+    ctx.fillStyle = rand() > 0.5 ? `rgba(255,250,242,${alpha})` : `rgba(82,72,58,${alpha})`;
+    ctx.fillRect(gx, gy, 2 + rand() * 5, 1 + rand() * 3);
+  }
+
   const rows = 8;
   const cols = 4;
-  const rowH = 512 / rows;
-  const colW = 256 / cols;
+  const rowH = 1024 / rows;
+  const colW = 512 / cols;
 
   for (let r = 0; r < rows; r++) {
     const y = r * rowH;
-    // Floor cornice / balcony rail line
-    ctx.fillStyle = '#c4bbb0';
-    ctx.fillRect(0, y + rowH - 8, 256, 6);
-    ctx.fillStyle = '#8b857c';
-    ctx.fillRect(0, y + rowH - 2, 256, 2);
+
+    // Horizontal stone cornice band & soft ambient occlusion shadow under balcony slab
+    ctx.fillStyle = 'rgba(42, 36, 30, 0.24)';
+    ctx.fillRect(0, y, 512, 12);
+    ctx.fillStyle = '#f2ece2';
+    ctx.fillRect(0, y + rowH - 12, 512, 8);
+    ctx.fillStyle = '#b4a99a';
+    ctx.fillRect(0, y + rowH - 4, 512, 4);
+
+    // Vertical pilasters between bays
+    for (let col = 0; col <= cols; col++) {
+      const px = col * colW;
+      ctx.fillStyle = 'rgba(255, 252, 245, 0.22)';
+      ctx.fillRect(px - 6, y, 12, rowH);
+    }
 
     for (let col = 0; col < cols; col++) {
-      const x = col * colW + 12;
-      const w = colW - 24;
-      const h = rowH - 22;
-      // Dark tinted glass interior
-      ctx.fillStyle = (r + col) % 3 === 0 ? '#2b3a4a' : '#1f2b38';
-      ctx.fillRect(x, y + 9, w, h);
-      // Crisp window frame & balcony shadow
-      ctx.strokeStyle = '#efeae1';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x, y + 9, w, h);
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.fillRect(x + 2, y + 11, w * 0.4, h - 4);
+      const x = col * colW + 22;
+      const w = colW - 44;
+      const h = rowH - 36;
+      const wy = y + 18;
+
+      // Deep recessed stone reveal & lintel
+      ctx.fillStyle = '#9e9487';
+      ctx.fillRect(x - 5, wy - 5, w + 10, h + 10);
+      ctx.fillStyle = '#f4efe7';
+      ctx.fillRect(x - 7, wy - 8, w + 14, 6);
+
+      // Tinted architectural glass with subtle sky-to-interior gradient
+      const winGrad = ctx.createLinearGradient(x, wy, x + w, wy + h);
+      const lit = (r * 7 + col * 13) % 5 === 0;
+      if (lit) {
+        winGrad.addColorStop(0, '#4f657a');
+        winGrad.addColorStop(0.55, '#3b4b5c');
+        winGrad.addColorStop(1, '#685943');
+      } else {
+        winGrad.addColorStop(0, '#3a5168');
+        winGrad.addColorStop(0.5, '#253647');
+        winGrad.addColorStop(1, '#182430');
+      }
+      ctx.fillStyle = winGrad;
+      ctx.fillRect(x, wy, w, h);
+
+      // Diagonal glass sky reflection highlight
+      ctx.fillStyle = 'rgba(215, 232, 248, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(x + 2, wy + 2);
+      ctx.lineTo(x + w * 0.65, wy + 2);
+      ctx.lineTo(x + w * 0.25, wy + h - 2);
+      ctx.lineTo(x + 2, wy + h - 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp cream French-door window frame & central vertical/horizontal mullions
+      ctx.strokeStyle = '#efe9df';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x + 1, wy + 1, w - 2, h - 2);
+      ctx.fillStyle = '#e4ddd1';
+      ctx.fillRect(x + w * 0.5 - 2, wy, 4, h);
+      ctx.fillRect(x, wy + h * 0.34 - 1.5, w, 3);
     }
   }
 
@@ -441,6 +497,59 @@ function createMonacoFacadeTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
+}
+
+/** Builds multi-tier 3D Monaco architectural balcony slabs geometry (unit normalized 1x1x1 building) */
+function createMonacoBalconySlabsGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const floors = 7;
+  for (let f = 1; f <= floors; f++) {
+    const y = -0.5 + (f / (floors + 1));
+    // Overhanging stone balcony ledge wrapping all 4 sides
+    const slab = new THREE.BoxGeometry(1.09, 0.018, 1.09);
+    slab.translate(0, y, 0);
+    parts.push(slab);
+  }
+  // Top crown cornice ledge
+  const crown = new THREE.BoxGeometry(1.11, 0.032, 1.11);
+  crown.translate(0, 0.505, 0);
+  parts.push(crown);
+
+  // Ground-floor stone podium base
+  const podium = new THREE.BoxGeometry(1.06, 0.14, 1.06);
+  podium.translate(0, -0.43, 0);
+  parts.push(podium);
+
+  const merged = mergeSimpleGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+/** Builds 3D wrought-iron / tinted-glass Riviera balcony railings + rooftop penthouse geometry */
+function createMonacoBalconyRailsGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const floors = 7;
+  for (let f = 1; f <= floors; f++) {
+    const y = -0.5 + (f / (floors + 1)) + 0.024;
+    // 4 perimeter balustrade bars around the balcony deck
+    const front = new THREE.BoxGeometry(1.07, 0.030, 0.014);
+    front.translate(0, y, 0.535);
+    const back = new THREE.BoxGeometry(1.07, 0.030, 0.014);
+    back.translate(0, y, -0.535);
+    const left = new THREE.BoxGeometry(0.014, 0.030, 1.07);
+    left.translate(-0.535, y, 0);
+    const right = new THREE.BoxGeometry(0.014, 0.030, 1.07);
+    right.translate(0.535, y, 0);
+    parts.push(front, back, left, right);
+  }
+  // Rooftop mechanical / penthouse setback terrace
+  const penthouse = new THREE.BoxGeometry(0.68, 0.095, 0.68);
+  penthouse.translate(0, 0.56, 0);
+  parts.push(penthouse);
+
+  const merged = mergeSimpleGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
 }
 
 /** Procedural Mediterranean harbor water texture */
@@ -588,6 +697,7 @@ export function createTrackEnvironment(
   });
 
   const leafClusterGeo = createLeafClusterGeometry(4.4, 3.6, 307);
+  const windTimeUniform = { value: 0 };
   const foliageMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: textures.foliageMap,
@@ -597,8 +707,28 @@ export function createTrackEnvironment(
     side: THREE.DoubleSide,
     roughness: 0.88,
     metalness: 0.0,
-    envMapIntensity: 0.12,
+    envMapIntensity: 0.14,
   });
+  foliageMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWindTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float swayPhase = 0.0;
+        #ifdef USE_INSTANCING
+          swayPhase = instanceMatrix[3].x * 0.11 + instanceMatrix[3].z * 0.13;
+        #endif
+        float canopyMask = smoothstep(-0.8, 1.5, transformed.y);
+        transformed.x += sin(uWindTime * 1.6 + swayPhase + transformed.y * 0.4) * 0.11 * canopyMask;
+        transformed.z += cos(uWindTime * 1.3 + swayPhase * 1.4) * 0.08 * canopyMask;`
+      );
+  };
 
   // Grandstand Materials
   const concreteStepMat = new THREE.MeshStandardMaterial({
@@ -797,23 +927,39 @@ export function createTrackEnvironment(
     cabinInst.instanceMatrix.needsUpdate = true;
     staticGroup.add(hullInst, cabinInst);
 
-    // Monte Carlo Hillside Multi-Story Buildings along the street circuit
+    // Monte Carlo Hillside Multi-Story 3D Architectural Buildings (Stucco + 3D Balconies + Railings + Penthouse)
     const facadeTex = createMonacoFacadeTexture();
+    facadeTex.anisotropy = textures.maxAniso;
     const buildingGeo = new THREE.BoxGeometry(1, 1, 1);
+    const balconySlabGeo = createMonacoBalconySlabsGeometry();
+    const balconyRailGeo = createMonacoBalconyRailsGeometry();
+
     const buildingMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: facadeTex,
-      roughness: 0.84,
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.32,
+    });
+    const balconyStoneMat = new THREE.MeshStandardMaterial({
+      color: 0xf1ece3,
+      roughness: 0.82,
       metalness: 0.04,
-      envMapIntensity: 0.14,
+      envMapIntensity: 0.22,
+    });
+    const balconyRailMat = new THREE.MeshStandardMaterial({
+      color: 0x26313d,
+      roughness: 0.32,
+      metalness: 0.68,
+      envMapIntensity: 0.85,
     });
 
     const buildingPalette = [
-      0xefe4d4, // Warm Riviera cream
-      0xe7d2ba, // Sandstone
-      0xdfbea6, // Light terracotta
-      0xdce2e8, // Crisp Monte Carlo stone
-      0xe8ddd0, // Pale limestone
+      0xf3eadc, // Warm Riviera ivory
+      0xebd8c1, // Monte Carlo sandstone
+      0xe4c6ae, // Pale terracotta stucco
+      0xe3e7ec, // Crisp Belle Époque limestone
+      0xeee4d6, // Cream plaster
     ];
 
     const buildings: {
@@ -838,9 +984,9 @@ export function createTrackEnvironment(
         if (bx > 26 || bz < -242) continue;
         if (!isClearOfTrack(bx, bz, halfTrack + 9.0)) continue;
 
-        const w = 10 + rand() * 10;
+        const w = 11 + rand() * 10;
         const d = 11 + rand() * 11;
-        const h = 15 + rand() * 24;
+        const h = 16 + rand() * 24;
         buildings.push({
           x: bx,
           y: s.point.y,
@@ -856,8 +1002,14 @@ export function createTrackEnvironment(
 
     if (buildings.length > 0) {
       const bInst = new THREE.InstancedMesh(buildingGeo, buildingMat, buildings.length);
+      const slabInst = new THREE.InstancedMesh(balconySlabGeo, balconyStoneMat, buildings.length);
+      const railInst = new THREE.InstancedMesh(balconyRailGeo, balconyRailMat, buildings.length);
       bInst.castShadow = castShadows;
       bInst.receiveShadow = true;
+      slabInst.castShadow = castShadows;
+      slabInst.receiveShadow = true;
+      railInst.receiveShadow = true;
+
       buildings.forEach((b, idx) => {
         // Ground foundation extends 8m below track elevation so hillside towers never float
         const totalH = b.h + 8;
@@ -866,13 +1018,19 @@ export function createTrackEnvironment(
         dummy.scale.set(b.w, totalH, b.d);
         dummy.updateMatrix();
         bInst.setMatrixAt(idx, dummy.matrix);
+        slabInst.setMatrixAt(idx, dummy.matrix);
+        railInst.setMatrixAt(idx, dummy.matrix);
         color.setHex(b.tint);
         bInst.setColorAt(idx, color);
       });
       bInst.instanceMatrix.needsUpdate = true;
+      slabInst.instanceMatrix.needsUpdate = true;
+      railInst.instanceMatrix.needsUpdate = true;
       if (bInst.instanceColor) bInst.instanceColor.needsUpdate = true;
       bInst.computeBoundingSphere();
-      staticGroup.add(bInst);
+      slabInst.computeBoundingSphere();
+      railInst.computeBoundingSphere();
+      staticGroup.add(bInst, slabInst, railInst);
     }
 
     disposables.push(
@@ -888,7 +1046,11 @@ export function createTrackEnvironment(
       cabinMat,
       facadeTex,
       buildingGeo,
-      buildingMat
+      balconySlabGeo,
+      balconyRailGeo,
+      buildingMat,
+      balconyStoneMat,
+      balconyRailMat
     );
   }
 
@@ -1056,9 +1218,9 @@ export function createTrackEnvironment(
           // Smooth downward attenuation from top LED fixture (vUv.y = 1) to ground (vUv.y = 0)
           float topSoft = smoothstep(1.0, 0.86, vUv.y);
           float bottomFade = smoothstep(0.0, 0.68, vUv.y);
-          float fresnel = pow(abs(dot(normalize(vNormalV), normalize(vViewPos))), 1.55);
-          float alpha = topSoft * bottomFade * fresnel * 0.13 * uStrength;
-          vec3 beamCol = vec3(1.0, 0.95, 0.84);
+          float fresnel = pow(abs(dot(normalize(vNormalV), normalize(vViewPos))), 2.2);
+          float alpha = topSoft * bottomFade * fresnel * 0.042 * uStrength;
+          vec3 beamCol = vec3(1.0, 0.96, 0.88);
           gl_FragColor = vec4(beamCol, alpha);
         }
       `,
@@ -1848,22 +2010,25 @@ export function createTrackEnvironment(
   const skylineMatrices: { mat: THREE.Matrix4; shade: number }[] = [];
   const beaconPositions: number[] = [];
   const beaconPhases: number[] = [];
-  const towerCount = circuitId === 'monaco' ? 68 : 84;
-  const skylineBaseRadius = circuitId === 'monza' || circuitId === 'spa' ? 520 : 455;
+  // Only render urban skyline on Monaco (Mediterranean city) & distant Interlagos (São Paulo)!
+  // Natural GP circuits (Spa, Monza, Silverstone) get authentic forested 3D mountains/hills instead.
+  const towerCount =
+    circuitId === 'monaco' ? 68 : circuitId === 'interlagos' ? 46 : 0;
+  const skylineBaseRadius = circuitId === 'interlagos' ? 690 : 455;
   for (let i = 0; i < towerCount; i++) {
     const angle = (i / towerCount) * Math.PI * 2 + (skylineRng(i * 3.1) - 0.5) * 0.04;
     // Keep Monaco's southern harbor open to the sea
     if (circuitId === 'monaco' && Math.sin(angle) < -0.25) continue;
     // Cluster city skyscrapers in realistic urban districts around the horizon
     const cluster = Math.sin(angle * 3.0 + 0.8) * 0.5 + 0.5;
-    if (cluster < 0.22 && circuitId !== 'monaco') continue;
+    if (cluster < 0.28 && circuitId !== 'monaco') continue;
 
     const r = skylineBaseRadius + skylineRng(i * 5.7) * 145;
     const x = Math.cos(angle) * r;
     const z = Math.sin(angle) * r;
     const w = 16 + skylineRng(i * 7.3) * 26;
     const d = 14 + skylineRng(i * 9.1) * 24;
-    const h = 32 + cluster * 84 + skylineRng(i * 11.9) * 64;
+    const h = 28 + cluster * (circuitId === 'interlagos' ? 62 : 76) + skylineRng(i * 11.9) * 48;
 
     dummy.position.set(x, h * 0.5 - 3.0, z);
     dummy.rotation.set(0, -angle + (skylineRng(i * 13.7) - 0.5) * 0.5, 0);
@@ -1874,10 +2039,162 @@ export function createTrackEnvironment(
       shade: 0.72 + skylineRng(i * 17.3) * 0.34,
     });
 
-    // Blinking red aviation warning beacons atop tall skyscrapers
-    if (h > 62) {
+    // Subtle aviation warning beacons only on Monaco tall towers
+    if (circuitId === 'monaco' && h > 64) {
       beaconPositions.push(x, h - 1.5, z);
       beaconPhases.push(skylineRng(i * 23.1) * Math.PI * 2);
+    }
+  }
+
+  // Authentic Layered 3D Horizon Mountains & Forested Hills (Spa Ardennes, Monza Pre-Alps, Silverstone Downs, Monaco Cliffs)
+  const buildHorizonRing = (
+    innerR: number,
+    outerR: number,
+    maxHeight: number,
+    ridgeFreq: number,
+    colorHex: number,
+    seedOffset: number,
+    skipSouthHarbor: boolean
+  ) => {
+    const segs = 120;
+    const posArr = new Float32Array((segs + 1) * 2 * 3);
+    const idxArr: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const a = u * Math.PI * 2;
+      const harborCut = skipSouthHarbor && Math.sin(a) < -0.15 ? 0.0 : 1.0;
+      const n1 = Math.sin(a * ridgeFreq + seedOffset) * 0.5 + 0.5;
+      const n2 = Math.sin(a * (ridgeFreq * 2.13) + seedOffset * 1.9) * 0.5 + 0.5;
+      const n3 = Math.cos(a * (ridgeFreq * 3.7) - seedOffset * 0.7) * 0.5 + 0.5;
+      const h = (14 + maxHeight * (n1 * 0.55 + n2 * 0.3 + n3 * 0.15)) * harborCut;
+      const baseX = Math.cos(a) * innerR;
+      const baseZ = Math.sin(a) * innerR;
+      const peakX = Math.cos(a) * outerR;
+      const peakZ = Math.sin(a) * outerR;
+      const v = i * 2;
+      posArr[v * 3] = baseX;
+      posArr[v * 3 + 1] = -8;
+      posArr[v * 3 + 2] = baseZ;
+      posArr[(v + 1) * 3] = peakX;
+      posArr[(v + 1) * 3 + 1] = h;
+      posArr[(v + 1) * 3 + 2] = peakZ;
+      if (i < segs) {
+        idxArr.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    geo.setIndex(idxArr);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.1,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    disposables.push(geo, mat);
+  };
+
+  if (circuitId === 'spa') {
+    buildHorizonRing(540, 740, 92, 6, 0x3b5239, 0.4, false);
+    buildHorizonRing(720, 980, 155, 4, 0x455a5e, 1.8, false);
+  } else if (circuitId === 'monza') {
+    buildHorizonRing(590, 790, 56, 7, 0x496144, 1.1, false);
+    buildHorizonRing(760, 1080, 175, 5, 0x627386, 2.7, false);
+  } else if (circuitId === 'silverstone') {
+    buildHorizonRing(560, 780, 38, 6, 0x566a4e, 0.9, false);
+    buildHorizonRing(740, 1020, 62, 4, 0x607268, 2.2, false);
+  } else if (circuitId === 'interlagos') {
+    buildHorizonRing(560, 760, 54, 5, 0x485d46, 0.3, false);
+    buildHorizonRing(790, 1060, 88, 3, 0x5e6e78, 1.5, false);
+  } else if (circuitId === 'monaco') {
+    buildHorizonRing(480, 680, 128, 5, 0x6c7268, 0.8, true);
+  }
+
+  // Trackside Red/White FIA Safety Tire Stacks on high-curvature outer corners (non-street)
+  if (!isStreet) {
+    const tireStackGeo = new THREE.CylinderGeometry(0.46, 0.46, 1.15, 10);
+    const tireStackMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0.04,
+      envMapIntensity: 0.14,
+    });
+    const tireMatrices: THREE.Matrix4[] = [];
+    const tireColors: number[] = [];
+    const stackStep = Math.max(2, Math.round(n / 180));
+    for (let i = 0; i < n; i += stackStep) {
+      const s = samples[i];
+      if (Math.abs(s.curvature) < 0.0085 || s.isPitOpenZone) continue;
+      const outSide = s.curvature >= 0 ? -1 : 1;
+      const lat = outSide * (wallOffset - 0.65);
+      const tx = s.point.x + s.right.x * lat;
+      const tz = s.point.z + s.right.z * lat;
+      dummy.position.set(tx, s.point.y + 0.56, tz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      tireMatrices.push(dummy.matrix.clone());
+      tireColors.push((i / stackStep) % 2 === 0 ? 0xdc2626 : 0xf1f5f9);
+    }
+    if (tireMatrices.length > 0) {
+      const tireInst = new THREE.InstancedMesh(tireStackGeo, tireStackMat, tireMatrices.length);
+      tireMatrices.forEach((m, idx) => {
+        tireInst.setMatrixAt(idx, m);
+        color.setHex(tireColors[idx]);
+        tireInst.setColorAt(idx, color);
+      });
+      tireInst.instanceMatrix.needsUpdate = true;
+      if (tireInst.instanceColor) tireInst.instanceColor.needsUpdate = true;
+      tireInst.frustumCulled = false;
+      staticGroup.add(tireInst);
+      disposables.push(tireStackGeo, tireStackMat);
+    }
+  }
+
+  // Subtle 3D Trackside Grass Tufts along outer runoff verges (hidden on Low tier)
+  let grassTuftsMesh: THREE.InstancedMesh | null = null;
+  if (!isStreet) {
+    const tuftBladeA = new THREE.PlaneGeometry(0.62, 0.34);
+    const tuftBladeB = new THREE.PlaneGeometry(0.62, 0.34);
+    tuftBladeB.rotateY(Math.PI * 0.5);
+    const tuftGeo = mergeSimpleGeometries([tuftBladeA, tuftBladeB]);
+    tuftBladeA.dispose();
+    tuftBladeB.dispose();
+    const tuftMat = new THREE.MeshStandardMaterial({
+      color: circuitId === 'spa' ? 0x3b5832 : 0x4b6938,
+      roughness: 0.92,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    const tuftStep = Math.max(2, Math.round(n / 130));
+    const tuftMats: THREE.Matrix4[] = [];
+    for (let i = 0; i < n; i += tuftStep) {
+      const s = samples[i];
+      for (const side of [-1, 1]) {
+        if (s.isPitOpenZone && side === pitSide) continue;
+        const lat = side * (halfTrack + 2.35 + skylineRng(i * 1.9 + side) * 1.5);
+        const gx = s.point.x + s.right.x * lat;
+        const gz = s.point.z + s.right.z * lat;
+        dummy.position.set(gx, s.point.y + 0.14, gz);
+        dummy.rotation.set(0, skylineRng(i * 3.7 + side) * Math.PI, 0);
+        const sc = 0.75 + skylineRng(i * 5.3 + side) * 0.65;
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        tuftMats.push(dummy.matrix.clone());
+      }
+    }
+    if (tuftMats.length > 0) {
+      grassTuftsMesh = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftMats.length);
+      tuftMats.forEach((m, idx) => grassTuftsMesh!.setMatrixAt(idx, m));
+      grassTuftsMesh.instanceMatrix.needsUpdate = true;
+      grassTuftsMesh.frustumCulled = false;
+      staticGroup.add(grassTuftsMesh);
+      disposables.push(tuftGeo, tuftMat);
     }
   }
 
@@ -1959,12 +2276,16 @@ export function createTrackEnvironment(
       if (volConeInst) {
         volConeInst.visible = s > 0.05;
       }
-      // Brighten lit city skyscraper windows in overcast/rain/sunset; subtle glint in midday
-      skylineMat.emissiveIntensity = 0.34 + s * 1.15;
+      // Brighten lit city skyscraper windows only in overcast/rain/sunset; subtle daylight reflection in midday
+      skylineMat.emissiveIntensity =
+        circuitId === 'interlagos' ? 0.08 + s * 0.35 : 0.14 + s * 0.82;
     },
     setLodProfile: (drawAhead: number, drawBehind: number, showSpectators: boolean) => {
       lodDrawAhead = drawAhead;
       lodDrawBehind = drawBehind;
+      if (grassTuftsMesh) {
+        grassTuftsMesh.visible = showSpectators;
+      }
       for (const chunk of chunks) {
         if (chunk.spectatorMesh) {
           chunk.spectatorMesh.visible = showSpectators;
@@ -1975,6 +2296,7 @@ export function createTrackEnvironment(
       crowdTimeUniform.value = time;
       flagTimeUniform.value = time;
       beaconUniforms.uTime.value = time;
+      windTimeUniform.value = time;
 
       // Subtle Mediterranean harbor shimmer on Monaco
       if (marinaWaterTex) {

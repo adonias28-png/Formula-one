@@ -401,8 +401,11 @@ export function applyRaceFinishToCareer(
   const posCredits = [1800, 1350, 1050, 820, 660, 520, 420, 340][pos - 1] ?? 340;
   const posXp = [480, 380, 310, 250, 210, 175, 145, 120][pos - 1] ?? 120;
 
-  // Award Fastest Lap bonus when player finishes top 3 with a valid recorded best lap
-  const fastestLapBonus = pos <= 3 && telemetry.bestLapMs !== null;
+  // Award Fastest Lap bonus only if the player set the absolute fastest lap among all 8 cars
+  const fastestLapBonus =
+    pos <= 8 &&
+    telemetry.bestLapMs !== null &&
+    telemetry.sessionFastestLapDriverId === 'player';
   const creditsEarned = Math.round(
     (posCredits + (fastestLapBonus ? 250 : 0)) * lapMult * bonuses.rewardMult
   );

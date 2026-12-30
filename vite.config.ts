@@ -6,9 +6,33 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    build: {
+      // Copy public/ via OS CopyFileW in closeBundle so large .GLB assets never OOM Rolldown
+      copyPublicDir: false,
+    },
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'copy-public-streaming',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          const pubDir = path.resolve(__dirname, 'public');
+          const copyRecursive = (src: string, dst: string) => {
+            if (!fs.existsSync(src)) return;
+            fs.mkdirSync(dst, {recursive: true});
+            for (const entry of fs.readdirSync(src, {withFileTypes: true})) {
+              const s = path.join(src, entry.name);
+              const d = path.join(dst, entry.name);
+              if (entry.isDirectory()) copyRecursive(s, d);
+              else fs.copyFileSync(s, d);
+            }
+          };
+          copyRecursive(pubDir, distDir);
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -43,8 +67,13 @@ export default defineConfig(() => {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Ignore large binary .GLB models/tracks so Vite dev watcher stays ultra-lightweight in RAM
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : {
+              ignored: ['**/public/tracks/**', '**/public/models/**', '**/dist/**'],
+            },
     },
   };
 });

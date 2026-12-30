@@ -6,7 +6,39 @@ export type GraphicsTier = 'low' | 'high' | 'ultra';
 
 export type AudioSourceMode = 'real_f1' | 'v10' | 'v8' | 'v6_hybrid' | 'custom';
 
-export type CameraMode = 'chase' | 'tcam';
+export type CameraMode = 'cockpit' | 'tcam' | 'chase';
+
+export type SessionMode = 'race' | 'qualifying_race' | 'timetrial';
+
+export type FuelMixMode = 'lean' | 'standard' | 'rich';
+
+export type ErsDeployPolicy = 'harvest' | 'balanced' | 'hotlap';
+
+export interface CarSetupConfig {
+  frontWing: number; // 1..11
+  rearWing: number; // 1..11
+  brakeBias: number; // 50..62 (%)
+  diffLock: number; // 50..100 (%)
+  rideHeight: number; // 1..11
+}
+
+export const DEFAULT_CAR_SETUP: CarSetupConfig = {
+  frontWing: 6,
+  rearWing: 6,
+  brakeBias: 57,
+  diffLock: 75,
+  rideHeight: 5,
+};
+
+export interface EngineerRadioMessage {
+  id: number;
+  text: string;
+  tone: 'info' | 'warn' | 'purple';
+}
+
+export type TransmissionMode = 'auto' | 'manual';
+
+export type TractionAssistMode = 'off' | 'low' | 'full';
 
 export type MobileControlScheme = 'buttons' | 'tilt' | 'split';
 
@@ -34,7 +66,16 @@ export type CircuitId =
   | 'monza'
   | 'spa'
   | 'monaco'
-  | 'silverstone';
+  | 'silverstone'
+  | 'monaco_3d'
+  | 'interlagos_3d'
+  | 'nurburgring_3d'
+  | 'catalunya_3d'
+  | 'brands_hatch_3d'
+  | 'laguna_seca_3d'
+  | 'dubai_3d'
+  | 'leipzig_3d'
+  | 'lemans_3d';
 
 export type WeatherPreset = 'midday' | 'golden' | 'overcast' | 'rain';
 
@@ -43,8 +84,12 @@ export type ConstructorId =
   | 'apex_bull'
   | 'silver_arrow'
   | 'papaya'
+  | 'mclaren_mcl60'
   | 'british_green'
-  | 'alpine';
+  | 'alpine'
+  | 'f1_2022'
+  | 'lotus_16'
+  | 'lotus_49c';
 
 export type PaintFinish = 'gloss' | 'matte' | 'metallic';
 
@@ -62,6 +107,9 @@ export interface TireCompoundSpec {
   wetGripMult: number;
   wearRate: number;
   isWetTire: boolean;
+  optTempMinC: number;
+  optTempMaxC: number;
+  overheatTempC: number;
 }
 
 export const TIRE_COMPOUNDS: Record<TireCompound, TireCompoundSpec> = {
@@ -75,6 +123,9 @@ export const TIRE_COMPOUNDS: Record<TireCompound, TireCompoundSpec> = {
     wetGripMult: 0.72,
     wearRate: 1.45,
     isWetTire: false,
+    optTempMinC: 88,
+    optTempMaxC: 106,
+    overheatTempC: 116,
   },
   medium: {
     id: 'medium',
@@ -86,6 +137,9 @@ export const TIRE_COMPOUNDS: Record<TireCompound, TireCompoundSpec> = {
     wetGripMult: 0.74,
     wearRate: 1.0,
     isWetTire: false,
+    optTempMinC: 92,
+    optTempMaxC: 110,
+    overheatTempC: 120,
   },
   hard: {
     id: 'hard',
@@ -97,6 +151,9 @@ export const TIRE_COMPOUNDS: Record<TireCompound, TireCompoundSpec> = {
     wetGripMult: 0.7,
     wearRate: 0.65,
     isWetTire: false,
+    optTempMinC: 96,
+    optTempMaxC: 115,
+    overheatTempC: 126,
   },
   inter: {
     id: 'inter',
@@ -108,6 +165,9 @@ export const TIRE_COMPOUNDS: Record<TireCompound, TireCompoundSpec> = {
     wetGripMult: 0.98,
     wearRate: 1.15,
     isWetTire: true,
+    optTempMinC: 64,
+    optTempMaxC: 88,
+    overheatTempC: 98,
   },
   wet: {
     id: 'wet',
@@ -119,6 +179,9 @@ export const TIRE_COMPOUNDS: Record<TireCompound, TireCompoundSpec> = {
     wetGripMult: 1.05,
     wearRate: 0.88,
     isWetTire: true,
+    optTempMinC: 48,
+    optTempMaxC: 74,
+    overheatTempC: 85,
   },
 };
 
@@ -136,6 +199,12 @@ export interface GameSettings {
   showRacingLine: boolean;
   weather: WeatherPreset;
   constructorId: ConstructorId;
+  transmission: TransmissionMode;
+  tractionAssist: TractionAssistMode;
+  sessionMode: SessionMode;
+  virtualMirror: boolean;
+  showDriverHands: boolean;
+  carSetup: CarSetupConfig;
 }
 
 export type SectorStatus = 'none' | 'yellow' | 'green' | 'purple';
@@ -243,6 +312,13 @@ export interface MinimapCarMarker {
   isPlayer: boolean;
 }
 
+export interface RadarContact {
+  id: string;
+  relLatM: number; // -6..+6m in player's local frame (+ = right)
+  relFwdM: number; // -11..+11m in player's local frame (+ = ahead)
+  color: string;
+}
+
 export interface RaceDriverStanding {
   id: string;
   name: string;
@@ -257,6 +333,8 @@ export interface RaceDriverStanding {
   gapSeconds: number;
   tireCompound: TireCompound;
   inPit: boolean;
+  bestLapMs: number | null;
+  timePenaltySec: number;
 }
 
 export interface HudTelemetry {
@@ -265,15 +343,19 @@ export interface HudTelemetry {
   circuitName: string;
   weather: WeatherPreset;
   speedKmh: number;
-  gear: number; // 0 = N (neutral), 1..8
+  gear: number; // -1 = R, 0 = N (neutral), 1..8
+  transmission: TransmissionMode;
   rpm: number; // 4000..18500
   rpmRatio: number; // 0..1
   throttle: number; // 0..1 live throttle %
   brake: number; // 0..1 live brake pressure %
   ersEnergyMj: number; // 0..4.0 MJ
+  ersBatteryPct: number; // 0..100 actual MGU-K battery separated from DRS
+  ersActive: boolean; // MGU-K Overtake deployed
   ersMode: ErsMode;
   playerHeadingDeg: number; // 0..360 deg for minimap arrow
   tireDirt: number; // 0..1 grass/dirt on tire treads
+  wheelSpin: number; // 0..1 rear wheelspin slip
   currentSector: 1 | 2 | 3;
   sectorTimesMs: [number | null, number | null, number | null];
   sectorStatus: [SectorStatus, SectorStatus, SectorStatus];
@@ -283,10 +365,28 @@ export interface HudTelemetry {
   totalLaps: number;
   drsAvailable: boolean;
   drsActive: boolean;
-  drsCharge: number; // 0..1
+  drsInZone: boolean;
+  drsDetectionLocked: boolean; // eligible (<1.0s at detection, lap>=2, dry)
+  drsCharge: number; // 0..1 (mirrors ERS battery for legacy consumers)
   slipstream: boolean;
   offTrack: boolean;
   onCurb: boolean;
+  trackLimitWarnings: number;
+  timePenaltySec: number;
+  lapInvalidated: boolean;
+  sessionFastestLapMs: number | null;
+  sessionFastestLapDriverId: string | null;
+  radarContacts: RadarContact[];
+  isQualifying: boolean;
+  isTimeTrial: boolean;
+  qualiCompleted: boolean;
+  qualiGridPosition: number | null;
+  deltaBestSec: number | null;
+  fuelMix: FuelMixMode;
+  ersPolicy: ErsDeployPolicy;
+  brakeBias: number;
+  virtualMirrorActive: boolean;
+  radioMessage: EngineerRadioMessage | null;
   countdownLights: number; // 0..5 red lights, -1 = lights out
   raceTimeMs: number;
   currentLapMs: number;
@@ -298,6 +398,12 @@ export interface HudTelemetry {
   // Fuel, Tires & Pit Lane Telemetry
   fuel: number; // 0..100
   tireWear: number; // 0..100 (100 = fresh)
+  tireWears: [number, number, number, number]; // [FL, FR, RL, RR] 0..100
+  tireTempsC: [number, number, number, number]; // [FL, FR, RL, RR] °C
+  brakeTempC: number; // carbon disc temperature °C
+  gForceLat: number; // signed lateral G
+  gForceLong: number; // signed longitudinal G
+  slipAngleDeg: number; // rear slip angle deg
   tireCompound: TireCompound;
   pitRequested: boolean;
   pitPhase: PitPhase;
@@ -318,6 +424,8 @@ export interface ControlInput {
   throttle: number; // 0..1
   brake: number; // 0..1
   drsPressed: boolean;
+  ersOvertakePressed: boolean;
+  lookBackPressed: boolean;
 }
 
 export interface TeamLivery {
@@ -363,10 +471,10 @@ export interface ConstructorTeamSpec {
 export const CONSTRUCTOR_TEAMS: ConstructorTeamSpec[] = [
   {
     id: 'rosso',
-    name: 'Scuderia Rosso',
-    shortName: 'Rosso',
+    name: 'Scuderia Ferrari',
+    shortName: 'Ferrari 3D',
     origin: 'Maranello, Itália',
-    chassisCode: 'SR-25 V10',
+    chassisCode: 'SF90 · 3D GLB',
     carNumber: '16',
     sponsor: 'ROSSO·F1',
     primary: 0xc8102e,
@@ -383,12 +491,12 @@ export const CONSTRUCTOR_TEAMS: ConstructorTeamSpec[] = [
   },
   {
     id: 'apex_bull',
-    name: 'Apex Bull Racing',
-    shortName: 'Apex Bull',
+    name: 'Oracle Red Bull',
+    shortName: 'Red Bull 3D',
     origin: 'Milton Keynes, UK',
-    chassisCode: 'AB-21 EVO',
+    chassisCode: 'RB19 · 3D GLB',
     carNumber: '01',
-    sponsor: 'APEX·BULL',
+    sponsor: 'ORACLE·RB',
     primary: 0x0b1538,
     secondary: 0xb91c1c,
     accent: 0xfacc15,
@@ -423,12 +531,12 @@ export const CONSTRUCTOR_TEAMS: ConstructorTeamSpec[] = [
   },
   {
     id: 'papaya',
-    name: 'Papaya Motorsport',
-    shortName: 'Papaya',
+    name: 'McLaren Gulf F1',
+    shortName: 'McLaren Gulf',
     origin: 'Woking, UK',
-    chassisCode: 'PM-39',
+    chassisCode: 'MCL36 · 3D GLB',
     carNumber: '04',
-    sponsor: 'PAPAYA·GP',
+    sponsor: 'GULF·F1',
     primary: 0xf26410,
     secondary: 0x111318,
     accent: 0x0ea5e9,
@@ -442,11 +550,31 @@ export const CONSTRUCTOR_TEAMS: ConstructorTeamSpec[] = [
     spotlightHex: 0xffebd6,
   },
   {
+    id: 'mclaren_mcl60',
+    name: 'McLaren MCL60 2023',
+    shortName: 'MCL60 3D',
+    origin: 'Woking, UK',
+    chassisCode: 'MCL60 · 3D GLB',
+    carNumber: '81',
+    sponsor: 'MCLAREN·F1',
+    primary: 0xff8000,
+    secondary: 0x161920,
+    accent: 0x0ea5e9,
+    helmet: 0xf97316,
+    suitColor: 0xe66f00,
+    gloveColor: 0x14171f,
+    gloveAccent: 0x0ea5e9,
+    finish: 'matte',
+    cssColor: '#ff8000',
+    accentCss: '#0ea5e9',
+    spotlightHex: 0xffebd6,
+  },
+  {
     id: 'british_green',
-    name: 'British Racing Green',
-    shortName: 'BRG Works',
+    name: 'Aston Martin F1',
+    shortName: 'Aston 3D',
     origin: 'Silverstone, UK',
-    chassisCode: 'AMR-25',
+    chassisCode: 'AMR23 · 3D GLB',
     carNumber: '14',
     sponsor: 'EMERALD',
     primary: 0x044d3c,
@@ -480,6 +608,66 @@ export const CONSTRUCTOR_TEAMS: ConstructorTeamSpec[] = [
     cssColor: '#0ea5e9',
     accentCss: '#f43f5e',
     spotlightHex: 0xdbeeff,
+  },
+  {
+    id: 'f1_2022',
+    name: 'F1 2022 Concept',
+    shortName: 'F1 2022 3D',
+    origin: 'FIA Aero Lab',
+    chassisCode: 'F1-22 · 3D GLB',
+    carNumber: '22',
+    sponsor: 'AERO·FIA',
+    primary: 0x2563eb,
+    secondary: 0x0f172a,
+    accent: 0xe2e8f0,
+    helmet: 0x38bdf8,
+    suitColor: 0x1e3a8a,
+    gloveColor: 0x111827,
+    gloveAccent: 0x38bdf8,
+    finish: 'metallic',
+    cssColor: '#3b82f6',
+    accentCss: '#e2e8f0',
+    spotlightHex: 0xdbeeff,
+  },
+  {
+    id: 'lotus_16',
+    name: 'Lotus 16 Clássico',
+    shortName: 'Lotus 16 · 59',
+    origin: 'Hethel, UK · 1959',
+    chassisCode: 'L16 · 3D GLB',
+    carNumber: '06',
+    sponsor: 'CLASSIC·59',
+    primary: 0x064e3b,
+    secondary: 0xfbbf24,
+    accent: 0xfef3c7,
+    helmet: 0xe2e8f0,
+    suitColor: 0x065f46,
+    gloveColor: 0x451a03,
+    gloveAccent: 0xfbbf24,
+    finish: 'gloss',
+    cssColor: '#059669',
+    accentCss: '#fbbf24',
+    spotlightHex: 0xfef3c7,
+  },
+  {
+    id: 'lotus_49c',
+    name: 'Lotus 49C Clássico',
+    shortName: 'Lotus 49C · 70',
+    origin: 'Hethel, UK · 1970',
+    chassisCode: 'L49C · 3D GLB',
+    carNumber: '02',
+    sponsor: 'GOLD·70',
+    primary: 0xb91c1c,
+    secondary: 0xf8fafc,
+    accent: 0xfacc15,
+    helmet: 0xfacc15,
+    suitColor: 0x991b1b,
+    gloveColor: 0x1c1917,
+    gloveAccent: 0xfacc15,
+    finish: 'gloss',
+    cssColor: '#dc2626',
+    accentCss: '#f8fafc',
+    spotlightHex: 0xffe4e6,
   },
 ];
 

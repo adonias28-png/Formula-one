@@ -238,9 +238,9 @@ export function createWeatherEnvironment(
   const domeGeo = new THREE.SphereGeometry(60, 32, 20);
   const domeUniforms = createSkyUniforms(config, true);
   const isWetStorm = config.wetness > 0.5;
-  // In Heavy Rain, suppress solar hotspots so puddles reflect dark moody slate-gray (#3a4554..#566375), never white
+  // Bright overcast daytime storm PMREM so wet cars, clearcoat, and puddles glow with realistic sky reflections!
   domeUniforms.uSunIntensity.value = isWetStorm
-    ? 0.08
+    ? 0.65
     : Math.max(0.8, config.sunIntensity * 1.45);
   const domeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -273,10 +273,10 @@ export function createWeatherEnvironment(
     envScene.add(sunCard);
   }
 
-  // 3. Cool opposite sky-fill card (toned down in Heavy Rain to stay dark slate-gray)
+  // 3. Cool opposite sky-fill card (bright diffuse overcast bounce in rain so cars & tarmac stay glossy and legible)
   const fillCol = new THREE.Color(
-    isWetStorm ? 0x4b5869 : config.hemiSkyColor
-  ).multiplyScalar(isWetStorm ? 0.55 : 0.95);
+    isWetStorm ? 0x9cb0c7 : config.hemiSkyColor
+  ).multiplyScalar(isWetStorm ? 1.12 : 0.95);
   const fillCardGeo = new THREE.PlaneGeometry(28, 12);
   const fillCardMat = new THREE.MeshBasicMaterial({
     color: fillCol,
